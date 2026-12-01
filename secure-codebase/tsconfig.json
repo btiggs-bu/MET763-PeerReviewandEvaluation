@@ -1,0 +1,27 @@
+// Language/Stack: TypeScript 5.9 compiler config (Node.js 22)
+// Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
+// Prompt Summary: PA2 happy-path prompt; PA3 measured run iteration 1 (module
+//   node20 so the ESM-only jose JWT library can be required). Full text in /.ai_logs/
+// AI Contribution: 100% AI generated / 0% human refactored
+// Human Modifications: none
+// AI Contribution (PA3 change): 100% AI generated / 0% human refactored
+// Verification: CI build (npm run build); human review signed off by the student (Saniya Bhambhvani), 2026-11-17
+// Confidence: High
+// File purpose: production build (src/ -> dist/).
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node20",
+    "moduleResolution": "node16",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "sourceMap": false
+  },
+  "include": ["src/**/*.ts"]
+}
