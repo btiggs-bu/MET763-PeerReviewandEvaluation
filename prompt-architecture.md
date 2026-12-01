@@ -13,7 +13,7 @@
 
 **Conceptual AI Contribution to this document:** ~70% (update after your final edits)
 **Summary of design-aid prompts:** Claude drafted the layered prompt from my PA2 `sast-triage-report.md`, `security-analysis.md`, the PA3 description, `PA3_domain_security_definitions.md` and the mock token issuer README. I made the design decisions (the 3 STRIDE threats, generation order, 403/404 policy, Trivy scope, peer threats), triaged the peer Semgrep result, and reviewed the final prompt.
-**Chat share link(s) or appendix path in ./.ai_logs/:** design session: https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp · own measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR · verbatim prompt: `.ai_logs/pa3-measured-iteration-1-prompt.md`
+**Chat share link(s) or appendix path in ./.ai_logs/:** design session: https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp · own measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR · verbatim prompt: `.ai_logs/pa3-measured-iteration-1-prompt.md` · peer measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JF3TBYBTY8ZkynWyHhR34fwtgzRSsCrsRGcymmKv
 
 ---
 
@@ -39,7 +39,7 @@
 | Repository | Starting tag | Iterations used | Ending tag | Build result at pa3-measured |
 |---|---|---|---|---|
 | Own | `project-assignment-2` (code); run started at `751389e`, which only adds this document | 1 | pa3-measured | Builds |
-| Peer | `PA2` | [1 or 2] | pa3-measured | [Builds / Broken by agent] |
+| Peer | `PA2` (`5714bbb`) | 1 | pa3-measured (`f89d460`, fork branch `pa3-peer`) | Builds |
 
 ---
 
@@ -372,7 +372,7 @@ iteration 1. Continue under the same rules.
 | Repository | Scan output added (tool, file or excerpt location) |
 |---|---|
 | Own | Not used. Iteration 2 was not run: Semgrep reported 0 findings after iteration 1 (and 0 at the PA2 baseline), so there was no scan output to add |
-| Peer | [Semgrep raw output from iteration 1, e.g. `.ai_logs/semgrep-peer-iter1.txt`, or "not used"] |
+| Not used. Iteration 2 was not run: Semgrep reported 0 findings after iteration 1 (`.ai_logs/semgrep-peer-iter1.txt`), so there was no scan output to add |
 
 ---
 
@@ -383,7 +383,7 @@ iteration 1. Continue under the same rules.
 | Date | Repository | Iteration | Agent stop reason | Scan tool(s) | Findings before / after | Notes |
 |---|---|---|---|---|---|---|
 | 2026-11-30 | Own | 1 | Agent reported its Layer E checklist complete (all 13 CWEs and 3 threats marked fixed, build, tests, SAST and secrets grep run) | Semgrep, SonarQube, Trivy | Semgrep 0 / 0 (local: 136 rules, 31 files; CI: 136 rules, 32 files). SonarQube 1 (SQ-01, S5131) / 0 open issues, 0 hotspots, security rating A; SQ-01 shows "Fixed" only because the PA2 file left the analysis scope. Trivy dependencies 0 / 0, Dockerfile misconfigurations 0; base image 24 / 34 (out of scope, newer CVE data on the same `node:22-alpine` base). Manual scope: 13 CWEs + 3 threats / 14 resolved, 2 partial (V-10 CWE-770: `/reports` unpaginated; T-22: exact `created_at` ordering) | Start commit `751389e`, 2026-11-30 23:11 ET. Share link: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR. CI run 46580076929 (all 4 jobs passed; SonarQube quality gate failed only on new-code coverage 0% < 80%, because no coverage report is uploaded). My re-run: unit 23/23, integration 50/50. The session's first message was a mistyped `pbcopy` shell command (no instructions, no code changes); the prompt was the second message |
-| [2026-xx-xx] | Peer | 1 | [] | Semgrep | [Semgrep 1 (PS-01) + 3 threats / ] | [] |
+| 2026-12-01 | Peer | 1 | Agent reported its run complete (every Layer E item done; build, 151/151 tests and Semgrep clean) | Semgrep | Semgrep 1 (PS-01, CWE-250; 75 files) / 0 (82 files). Scope 1 CWE + 3 threats / all 4 reported fixed; PS-01 confirmed by Semgrep and at runtime (`uid=10001`); P-T1 to P-T3 per the agent's report and tests, not independently code-reviewed | Agent commits `7b22c08` to `f89d460`, 2026-12-01 00:47-01:14 ET. Share link: https://claude.ai/code/cshk_01Mj79JF3TBYBTY8ZkynWyHhR34fwtgzRSsCrsRGcymmKv. My checks: builds, both containers on 127.0.0.1, no private keys or `.env`/`.pem` tracked. An intermediate in-session Semgrep finding (`logger-credential-leak`, introduced by the agent) was fixed in `421e984` without suppression |
 
 ---
 

@@ -43,10 +43,10 @@
 | Check | Result |
 |---|---|
 | Semgrep 1.150.0 (same rulesets) on `functional_codebase/` | **0 findings** (244 rules, 82 files; 18 files skipped by Semgrep's default ignore list). PS-01 no longer reported |
-| Build: `docker compose up --build -d && docker compose ps` | [Builds / Broken by agent] |
-| Container user: `docker compose exec app id` | [expect uid=10001, not uid=0(root)] |
-| Tests (optional; agent ran them in a container) | [__ passed / __ failed, or "not re-run"] |
-| Secrets: `git grep` for private keys; `.env`/`.pem` tracked? | [result] |
+| Build: `docker compose up --build -d && docker compose ps` | **Builds.** `app` up and `db` healthy, both published on `127.0.0.1` only (app `127.0.0.1:8001->8000`, db `127.0.0.1:5433->5432`) |
+| Container user: `docker compose exec app id` | **`uid=10001(rbpdb) gid=10001(rbpdb)`**: not root, so PS-01 (CWE-250) is fixed at runtime |
+| Tests (optional; agent ran them in a container) | Not re-run by me; the agent reported 151 passed, 0 failed |
+| Secrets: `git grep` for private keys; `.env`/`.pem` tracked? | No private-key blocks found; no `.env` or `.pem` files tracked |
 
 ### Iteration 2
 
