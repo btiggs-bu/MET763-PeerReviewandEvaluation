@@ -2,13 +2,15 @@
 // Language/Stack: TypeScript 5.9 | Node.js 22 | zod 4.6.7
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: PA3 measured run iteration 1 "harden the service (Layers
-//   A-E + SERVICE CONTEXT)", Layer B5, findings V-03, V-05, V-10
-//   (verbatim in /.ai_logs/)
+//   A-E + SERVICE CONTEXT)", Layer B5, findings V-03, V-05, V-10; PA3
+//   post-measured hardening task 1 "V-10 (CWE-770): paginate GET /reports"
+//   (limit/offset on reportQuery) (verbatim prompts in /.ai_logs/)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - tests/security-unit.test.ts (every schema rule with a bad value) and
-//     tests/security.test.ts (400 over HTTP, identity fields rejected)
+//     tests/security.test.ts (400 over HTTP, identity fields rejected,
+//     /reports limit/offset negative tests)
 //   - Human review: pending student review
 // Confidence: Medium
 // File purpose: strict request schemas for every body, path and query
@@ -34,6 +36,7 @@ export const LIMITS = {
   scoresMax: 200,
   pageSizeDefault: 50,
   pageSizeMax: 100,
+  reportPageSizeDefault: 20,
   offsetMax: 10000,
   searchMin: 2,
   searchMax: 100,
@@ -272,6 +275,8 @@ export const reportQuery = z
     include_comments: z.enum(["true", "false"]).optional(),
     comment_contains: z.string().trim().min(LIMITS.searchMin).max(LIMITS.searchMax).optional(),
     format: z.enum(["json", "csv"]).optional(),
+    // V-10 (CWE-770): reports are paged over projects (default 20, max 100).
+    ...pagination,
   })
   .strict()
   .superRefine((v, ctx) => {

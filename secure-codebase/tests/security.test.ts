@@ -3,7 +3,9 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: PA3 measured run iteration 1 "harden the service (Layers
 //   A-E + SERVICE CONTEXT)", Layers C1/D2/D3, findings V-01..V-12, threats
-//   T-06, T-12, T-22 (verbatim in /.ai_logs/)
+//   T-06, T-12, T-22 (verbatim in /.ai_logs/); PA3 post-measured hardening
+//   (verbatim in /.ai_logs/pa3-hardening-prompt.md): task 1 /reports paging
+//   negative tests (V-10)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
@@ -372,6 +374,50 @@ test("V-10 JSON body limit is 100kb (413) and lists are paginated/bounded", asyn
   assert.equal(page.body.count, 1);
   const page2 = await h.call("GET", "/rubrics?limit=1&offset=1", U.RUIZ);
   assert.notEqual(page2.body.data[0].id, page.body.data[0].id);
+});
+
+test("V-10 /reports is paged: limit default 20, max 100, offset >= 0, bad values -> 400, JSON and CSV bounded alike", async () => {
+  const bad = ["limit=0", "limit=101", "limit=-1", "limit=1.5", "limit=abc", "limit=", "offset=-1", "offset=abc", "offset=1e3", "offset=10001", "limit=1&limit=2", "offset=0&offset=1"];
+  for (const q of bad) {
+    for (const fmt of ["&format=json", ""]) {
+      const r = await h.call("GET", `/reports?${q}${fmt}`, U.ADMIN);
+      assert.equal(r.status, 400, `${q}${fmt}`);
+      assert.doesNotMatch(r.text, /stack|at .*\.js/);
+    }
+  }
+  const all = await h.call("GET", "/reports?format=json", U.ADMIN);
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body.paging, { limit: 20, offset: 0, total: 7, returned: 7, has_more: false, next_offset: null });
+  assert.equal(all.body.project_count, 7);
+  assert.equal((await h.call("GET", "/reports?limit=100&format=json", U.ADMIN)).body.paging.limit, 100);
+
+  // Walk the pages: disjoint, in the requested order, together the full set.
+  const seen: string[] = [];
+  for (let offset = 0, n = 0; offset !== null && n < 10; n++) {
+    const r = await h.call("GET", `/reports?limit=3&offset=${offset}&format=json`, U.ADMIN);
+    assert.equal(r.status, 200);
+    assert.ok(r.body.projects.length <= 3);
+    assert.equal(r.body.paging.returned, r.body.projects.length);
+    seen.push(...r.body.projects.map((p: Json) => p.project_id));
+    offset = r.body.paging.next_offset;
+  }
+  assert.deepEqual(seen, all.body.projects.map((p: Json) => p.project_id));
+  const past = await h.call("GET", "/reports?offset=100&format=json", U.ADMIN);
+  assert.equal(past.status, 200);
+  assert.deepEqual(past.body.projects, []);
+  assert.equal(past.body.paging.has_more, false);
+
+  // Comments are limited to the projects on the page.
+  const one = await h.call("GET", "/reports?course_id=CS763&limit=1&include_comments=true&format=json", U.RUIZ);
+  assert.equal(one.body.projects.length, 1);
+  assert.ok(one.body.comments.every((c: Json) => c.project_id === one.body.projects[0].project_id));
+
+  // CSV: same bound, paging recorded in a header line.
+  const csv = await h.call("GET", "/reports?limit=2&offset=1", U.ADMIN);
+  assert.equal(csv.status, 200);
+  assert.match(csv.text, /^# paging,limit,2,offset,1,total,7,returned,2,next_offset,3$/m);
+  const summary = csv.text.split("[PROJECT SUMMARY]\n")[1].split("\n\n")[0].split("\n");
+  assert.equal(summary.length, 1 + 2); // header + 2 project rows
 });
 
 test("V-09 malformed input never returns DB/runtime errors or stack traces", async () => {

@@ -6,7 +6,8 @@
 //   prompt); PA3 measured run iteration 1 "harden the service (Layers A-E +
 //   SERVICE CONTEXT)": every route validates path/query/body (B5), passes the
 //   token Principal to the services (B2/B3), and write routes plus /reports are
-//   per-user rate limited (T-12). Full verbatim prompts in /.ai_logs/
+//   per-user rate limited (T-12); PA3 post-measured hardening task 1: /reports
+//   passes validated limit/offset (V-10). Full verbatim prompts in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
@@ -143,6 +144,8 @@ export function evaluationsRouter(pool: Pool, limits: RateLimitConfig): Router {
       order: q.order,
       include_comments: q.include_comments === "true",
       comment_contains: q.comment_contains,
+      limit: q.limit,
+      offset: q.offset,
     });
     if (q.format === "json") {
       res.json(report);

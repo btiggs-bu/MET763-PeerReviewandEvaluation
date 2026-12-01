@@ -8,12 +8,15 @@
 //   authorization (V-04), peer block hidden below 3 peer reviews and peer
 //   timestamps rounded to the day (T-22), comment decryption after the
 //   authorization check plus in-memory keyword search (B4), CSV formula
-//   injection escaping (V-08)
+//   injection escaping (V-08); PA3 post-measured hardening task 1 (V-10,
+//   CWE-770): /reports paged over projects (limit/offset, paging metadata,
+//   comments only for the page's projects, CSV bounded the same way)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - CI: API integration tests (tests/api.test.ts)
 //   - PA3: tests/security-unit.test.ts (csvCell) and tests/security.test.ts
+//     (V-10 report paging + negative tests)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
 //     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
@@ -195,6 +198,24 @@ export interface ReportFilter {
   order?: string;
   include_comments?: boolean;
   comment_contains?: string;
+  /** V-10: page size (projects per response); default 20, max 100 (validated in the route). */
+  limit?: number;
+  offset?: number;
+}
+
+/** V-10 (CWE-770) defaults; the route's zod schema enforces 1 <= limit <= 100 and offset >= 0. */
+export const REPORT_PAGE_DEFAULT = 20;
+export const REPORT_PAGE_MAX = 100;
+
+export interface ReportPaging {
+  limit: number;
+  offset: number;
+  /** Projects matching the filter (before paging). */
+  total: number;
+  /** Projects in this response. */
+  returned: number;
+  has_more: boolean;
+  next_offset: number | null;
 }
 
 export interface ReportRow {
@@ -298,9 +319,24 @@ export async function buildReport(db: Db, principal: Principal, filter: ReportFi
     return (av as number | string) < (bv as number | string) ? -dir : dir;
   });
 
+  // V-10: only one bounded page of projects is returned (JSON and CSV alike).
+  const limit = Math.min(Math.max(filter.limit ?? REPORT_PAGE_DEFAULT, 1), REPORT_PAGE_MAX);
+  const offset = Math.max(filter.offset ?? 0, 0);
+  const total = rows.length;
+  const gradedCount = rows.filter((r) => r.grading_status === "faculty_graded").length;
+  const page = rows.slice(offset, offset + limit);
+  const paging: ReportPaging = {
+    limit,
+    offset,
+    total,
+    returned: page.length,
+    has_more: offset + page.length < total,
+    next_offset: offset + page.length < total ? offset + page.length : null,
+  };
+
   // Comments: decrypted only here, after authorizeReport and only for the
-  // projects in the authorized scope; keyword search filters in memory.
-  const includedIds = new Set(rows.map((r) => r.project_id));
+  // projects on this page of the authorized scope; keyword search filters in memory.
+  const includedIds = new Set(page.map((r) => r.project_id));
   const needle = filter.comment_contains?.toLowerCase();
   const cipher = fieldCipher();
   const comments: ReportComment[] =
@@ -327,9 +363,10 @@ export async function buildReport(db: Db, principal: Principal, filter: ReportFi
   return {
     scope: { course_id: filter.course_id ?? null, lab_id: filter.lab_id ?? null, project_id: filter.project_id ?? null },
     generated_at: new Date().toISOString(),
-    project_count: rows.length,
-    graded_count: rows.filter((r) => r.grading_status === "faculty_graded").length,
-    projects: rows,
+    project_count: total,
+    graded_count: gradedCount,
+    paging,
+    projects: page,
     comments,
   };
 }
@@ -353,6 +390,8 @@ export function reportToCsv(report: Awaited<ReturnType<typeof buildReport>>): st
   const lines: string[] = [];
   lines.push(csvLine(["# Peer Review & Evaluation Gateway - consolidated evaluation report"]));
   lines.push(csvLine(["# generated_at", report.generated_at, "course_id", report.scope.course_id, "lab_id", report.scope.lab_id]));
+  const pg = report.paging;
+  lines.push(csvLine(["# paging", "limit", pg.limit, "offset", pg.offset, "total", pg.total, "returned", pg.returned, "next_offset", pg.next_offset]));
   lines.push("");
   lines.push("[PROJECT SUMMARY]");
   lines.push(
