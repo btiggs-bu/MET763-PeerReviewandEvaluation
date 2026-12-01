@@ -2,7 +2,8 @@
 // Language/Stack: TypeScript 5.9 | Node.js 22 built-in test runner (node:test)
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: PA3 measured run iteration 1 "harden the service (Layers
-//   A-E + SERVICE CONTEXT)", Layers C1/D2/D3 (verbatim in /.ai_logs/)
+//   A-E + SERVICE CONTEXT)", Layers C1/D2/D3 (verbatim in /.ai_logs/); PA3
+//   post-measured hardening task 4: JWKS_ALLOW_HTTP_HOSTS opt-in tests
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
@@ -29,7 +30,7 @@ import {
   reviewListScope,
 } from "../src/authz/reviewPolicy";
 import { canManageRubricScope } from "../src/authz/rubricPolicy";
-import { ConfigError, loadConfig } from "../src/config";
+import { ConfigError, loadConfig, parseAllowHttpHosts, validateJwksUrl } from "../src/config";
 import { HttpError } from "../src/errors";
 import { csvCell } from "../src/services/aggregation";
 import { roundToDay } from "../src/services/reviews";
@@ -205,6 +206,36 @@ test("config refuses to start without JWKS_URL/JWT_ISSUER/JWT_AUDIENCE/key and r
   } catch (err) {
     assert.ok(!(err as Error).message.includes(bad));
   }
+});
+
+test("JWKS_ALLOW_HTTP_HOSTS: empty by default (http JWKS only on loopback); opt-in allows plain http for the listed hosts only", () => {
+  const good = {
+    DATABASE_URL: "postgres://u:p@h/d",
+    JWT_ISSUER: "http://localhost:9000",
+    JWT_AUDIENCE: "cs763-api",
+    FIELD_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+  };
+  const e2eJwks = "http://token-issuer:9000/.well-known/jwks.json";
+  // Default (unset or empty): the e2e URL is refused, https and loopback http work.
+  for (const allow of [undefined, "", "  "]) {
+    assert.throws(() => loadConfig({ ...good, JWKS_URL: e2eJwks, JWKS_ALLOW_HTTP_HOSTS: allow }), ConfigError);
+  }
+  assert.ok(loadConfig({ ...good, JWKS_URL: "https://idp.example.edu/jwks.json" }));
+  assert.ok(loadConfig({ ...good, JWKS_URL: "http://127.0.0.1:9000/jwks.json" }));
+  // Opt-in: accepted for exactly the listed host(s).
+  assert.equal(loadConfig({ ...good, JWKS_URL: e2eJwks, JWKS_ALLOW_HTTP_HOSTS: "token-issuer" }).jwksUrl, e2eJwks);
+  assert.equal(loadConfig({ ...good, JWKS_URL: e2eJwks, JWKS_ALLOW_HTTP_HOSTS: "other, Token-Issuer" }).jwksUrl, e2eJwks);
+  for (const url of ["http://evil.example.com/jwks.json", "http://token-issuer.evil.example.com/jwks.json", "http://xtoken-issuer:9000/jwks.json"]) {
+    assert.throws(() => loadConfig({ ...good, JWKS_URL: url, JWKS_ALLOW_HTTP_HOSTS: "token-issuer" }), ConfigError, url);
+  }
+  // The opt-in never weakens other rules: other schemes, credentials still refused.
+  assert.throws(() => validateJwksUrl("ftp://token-issuer/jwks.json", new Set(["token-issuer"])), ConfigError);
+  assert.throws(() => validateJwksUrl("http://u:p@token-issuer/jwks.json", new Set(["token-issuer"])), ConfigError);
+  // Only plain hostnames: no wildcards, schemes, ports, paths or spaces.
+  for (const bad of ["*", "*.example.com", "http://token-issuer", "token-issuer:9000", "token issuer", "token-issuer/", ",", "-bad"]) {
+    assert.throws(() => parseAllowHttpHosts(bad), ConfigError, bad);
+  }
+  assert.deepEqual([...parseAllowHttpHosts("a.example, b")], ["a.example", "b"]);
 });
 
 // ---- validation (B5 / V-03 / V-05 / V-10) ------------------------------------------
