@@ -3,118 +3,153 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt); PA3 measured run iteration 1 "harden the service (Layers A-E +
+//   SERVICE CONTEXT)": every route validates path/query/body (B5), passes the
+//   token Principal to the services (B2/B3), and write routes plus /reports are
+//   per-user rate limited (T-12). Full verbatim prompts in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
-//   - CI: API integration tests (tests/api.test.ts)
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - tests/api.test.ts and tests/security.test.ts
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: REST routes for every Domain 3 endpoint under /api/v1/evaluations.
+//   Mounted behind authenticate() in app.ts, so every route here requires a JWT.
 // =============================================================================
 
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import type { Pool } from "pg";
+import type { RateLimitConfig } from "../config";
+import { principalOf } from "../security/auth";
+import { perUserLimiter } from "../security/rateLimit";
 import { buildReport, projectSummary, reportToCsv } from "../services/aggregation";
 import { createReview, deleteReview, getReview, listReviews, updateReview } from "../services/reviews";
 import { createRubric, deleteRubric, getRubric, listRubrics, updateRubric } from "../services/rubrics";
+import {
+  assertNoBody,
+  emptyQuery,
+  parseIdParam,
+  parseQuery,
+  parseRubricCreate,
+  parseRubricUpdate,
+  parseWith,
+  reportQuery,
+  reviewCreateSchema,
+  reviewListQuery,
+  reviewUpdateSchema,
+  rubricListQuery,
+} from "../validation";
 
-function qs(value: unknown): string | undefined {
-  if (Array.isArray(value)) return qs(value[0]);
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
+const id = (req: Request, name: string): string => parseIdParam(req.params[name], name);
+const noQuery = (req: Request): void => {
+  parseQuery(emptyQuery, req.query);
+};
 
-function qnum(value: unknown): number | undefined {
-  const s = qs(value);
-  return s === undefined ? undefined : Number(s);
-}
-
-function param(req: Request, name: string): string {
-  return String(req.params[name]);
-}
-
-export function evaluationsRouter(pool: Pool): Router {
+export function evaluationsRouter(pool: Pool, limits: RateLimitConfig): Router {
   const router = Router();
+  const write: RequestHandler = perUserLimiter("write", limits.writeMax, limits.windowMs);
+  const reports: RequestHandler = perUserLimiter("reports", limits.reportsMax, limits.windowMs);
 
   // ---- Rubrics -------------------------------------------------------------
-  router.post("/rubrics", async (req: Request, res: Response) => {
-    const rubric = await createRubric(pool, req.body);
+  router.post("/rubrics", write, async (req: Request, res: Response) => {
+    noQuery(req);
+    const rubric = await createRubric(pool, principalOf(res), parseRubricCreate(req.body));
     res.status(201).location(`/api/v1/evaluations/rubrics/${rubric.id}`).json(rubric);
   });
 
   router.get("/rubrics", async (req: Request, res: Response) => {
-    const rubrics = await listRubrics(pool, {
-      project_id: qs(req.query.project_id),
-      course_id: qs(req.query.course_id),
-      lab_id: qs(req.query.lab_id),
-    });
+    const q = parseQuery(rubricListQuery, req.query);
+    const rubrics = await listRubrics(pool, q);
     res.json({ data: rubrics, count: rubrics.length });
   });
 
   router.get("/rubrics/:rubric_id", async (req: Request, res: Response) => {
-    res.json(await getRubric(pool, param(req, "rubric_id")));
+    const rubricId = id(req, "rubric_id");
+    noQuery(req);
+    res.json(await getRubric(pool, rubricId));
   });
 
-  router.put("/rubrics/:rubric_id", async (req: Request, res: Response) => {
-    res.json(await updateRubric(pool, param(req, "rubric_id"), req.body));
+  router.put("/rubrics/:rubric_id", write, async (req: Request, res: Response) => {
+    const rubricId = id(req, "rubric_id");
+    noQuery(req);
+    res.json(await updateRubric(pool, principalOf(res), rubricId, parseRubricUpdate(req.body)));
   });
 
-  router.delete("/rubrics/:rubric_id", async (req: Request, res: Response) => {
-    await deleteRubric(pool, param(req, "rubric_id"));
+  router.delete("/rubrics/:rubric_id", write, async (req: Request, res: Response) => {
+    const rubricId = id(req, "rubric_id");
+    noQuery(req);
+    assertNoBody(req.body);
+    await deleteRubric(pool, principalOf(res), rubricId);
     res.status(204).end();
   });
 
   // ---- Project summary -----------------------------------------------------
   router.get("/projects/:project_id/summary", async (req: Request, res: Response) => {
-    res.json(await projectSummary(pool, param(req, "project_id")));
+    const projectId = id(req, "project_id");
+    noQuery(req);
+    res.json(await projectSummary(pool, principalOf(res), projectId));
   });
 
   // ---- Reviews -------------------------------------------------------------
-  router.post("/projects/:project_id/reviews", async (req: Request, res: Response) => {
-    const projectId = param(req, "project_id");
-    const review = await createReview(pool, projectId, req.body);
+  router.post("/projects/:project_id/reviews", write, async (req: Request, res: Response) => {
+    const projectId = id(req, "project_id");
+    noQuery(req);
+    const body = parseWith(reviewCreateSchema, req.body, "body");
+    const review = await createReview(pool, principalOf(res), projectId, body);
     res.status(201).location(`/api/v1/evaluations/projects/${projectId}/reviews/${review.id}`).json(review);
   });
 
   router.get("/projects/:project_id/reviews", async (req: Request, res: Response) => {
-    const reviews = await listReviews(pool, param(req, "project_id"), {
-      min_score: qnum(req.query.min_score),
-      reviewer_role: qs(req.query.reviewer_role),
-      sort: qs(req.query.sort),
-      order: qs(req.query.order),
-    });
+    const projectId = id(req, "project_id");
+    const q = parseQuery(reviewListQuery, req.query);
+    const reviews = await listReviews(pool, principalOf(res), projectId, q);
     res.json({ data: reviews, count: reviews.length });
   });
 
   router.get("/projects/:project_id/reviews/:review_id", async (req: Request, res: Response) => {
-    res.json(await getReview(pool, param(req, "project_id"), param(req, "review_id")));
+    const projectId = id(req, "project_id");
+    const reviewId = id(req, "review_id");
+    noQuery(req);
+    res.json(await getReview(pool, principalOf(res), projectId, reviewId));
   });
 
-  router.put("/projects/:project_id/reviews/:review_id", async (req: Request, res: Response) => {
-    res.json(await updateReview(pool, param(req, "project_id"), param(req, "review_id"), req.body));
+  router.put("/projects/:project_id/reviews/:review_id", write, async (req: Request, res: Response) => {
+    const projectId = id(req, "project_id");
+    const reviewId = id(req, "review_id");
+    noQuery(req);
+    const body = parseWith(reviewUpdateSchema, req.body, "body");
+    res.json(await updateReview(pool, principalOf(res), projectId, reviewId, body));
   });
 
-  router.delete("/projects/:project_id/reviews/:review_id", async (req: Request, res: Response) => {
-    await deleteReview(pool, param(req, "project_id"), param(req, "review_id"));
+  router.delete("/projects/:project_id/reviews/:review_id", write, async (req: Request, res: Response) => {
+    const projectId = id(req, "project_id");
+    const reviewId = id(req, "review_id");
+    noQuery(req);
+    assertNoBody(req.body);
+    await deleteReview(pool, principalOf(res), projectId, reviewId);
     res.status(204).end();
   });
 
   // ---- Consolidated reports ------------------------------------------------
-  router.get("/reports", async (req: Request, res: Response) => {
-    const report = await buildReport(pool, {
-      course_id: qs(req.query.course_id),
-      lab_id: qs(req.query.lab_id),
-      project_id: qs(req.query.project_id),
-      min_score: qnum(req.query.min_score),
-      sort: qs(req.query.sort),
-      order: qs(req.query.order),
-      include_comments: qs(req.query.include_comments) === "true",
+  router.get("/reports", reports, async (req: Request, res: Response) => {
+    const q = parseQuery(reportQuery, req.query);
+    const report = await buildReport(pool, principalOf(res), {
+      course_id: q.course_id,
+      lab_id: q.lab_id,
+      project_id: q.project_id,
+      min_score: q.min_score,
+      sort: q.sort,
+      order: q.order,
+      include_comments: q.include_comments === "true",
+      comment_contains: q.comment_contains,
     });
-    if (qs(req.query.format) === "json") {
+    if (q.format === "json") {
       res.json(report);
       return;
     }
-    const scope = qs(req.query.course_id) ?? qs(req.query.lab_id) ?? qs(req.query.project_id) ?? "all";
+    // Validated ids only ([A-Za-z0-9_] or uuid), so the filename is safe.
+    const scope = q.course_id ?? q.lab_id ?? q.project_id ?? "all";
     res.attachment(`evaluation-report-${scope}.csv`);
     res.type("text/csv").send(reportToCsv(report));
   });

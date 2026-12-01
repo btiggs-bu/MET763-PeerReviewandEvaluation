@@ -3,15 +3,21 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt; full verbatim text in /.ai_logs/); PA3 measured run iteration 1
+//   "harden the service (Layers A-E + SERVICE CONTEXT)": score validation
+//   against the governing rubric (V-05)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - CI: unit tests (tests/scoring.test.ts) + API integration tests
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - PA3: tests/security-unit.test.ts (validateScoresAgainstRubric)
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: pure scoring and statistics functions (no database access).
 // =============================================================================
+
+import { badRequest } from "../errors";
 
 export interface CriterionNode {
   id: string;
@@ -79,6 +85,25 @@ export function leafCriteria(tree: CriterionNode[]): CriterionNode[] {
   };
   walk(tree);
   return out;
+}
+
+/**
+ * V-05: every scored criterion must be a LEAF of the governing rubric, each
+ * leaf is scored at most once, and 0 <= score <= max_points (finite).
+ */
+export function validateScoresAgainstRubric(tree: CriterionNode[], scores: Array<{ criterion_id: string; score: number }>): void {
+  const leaves = new Map(leafCriteria(tree).map((n) => [n.id.toLowerCase(), n]));
+  const seen = new Set<string>();
+  scores.forEach((s, i) => {
+    const id = s.criterion_id.toLowerCase();
+    const leaf = leaves.get(id);
+    if (!leaf) throw badRequest(`Invalid body field 'scores.${i}.criterion_id': not a leaf criterion of the governing rubric`);
+    if (seen.has(id)) throw badRequest(`Invalid body field 'scores.${i}.criterion_id': criterion scored more than once`);
+    seen.add(id);
+    if (!Number.isFinite(s.score) || s.score < 0 || leaf.max_points === null || s.score > leaf.max_points) {
+      throw badRequest(`Invalid body field 'scores.${i}.score': must be between 0 and the criterion's max_points`);
+    }
+  });
 }
 
 function nodeFraction(node: CriterionNode, scores: Map<string, number>): number {

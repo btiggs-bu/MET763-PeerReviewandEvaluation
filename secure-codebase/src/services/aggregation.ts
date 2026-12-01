@@ -3,25 +3,37 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt; full verbatim text in /.ai_logs/); PA3 measured run iteration 1
+//   "harden the service (Layers A-E + SERVICE CONTEXT)": summary/report
+//   authorization (V-04), peer block hidden below 3 peer reviews and peer
+//   timestamps rounded to the day (T-22), comment decryption after the
+//   authorization check plus in-memory keyword search (B4), CSV formula
+//   injection escaping (V-08)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - CI: API integration tests (tests/api.test.ts)
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - PA3: tests/security-unit.test.ts (csvCell) and tests/security.test.ts
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: grade aggregation (functional requirement 3) and the
 //   consolidated course/lab report (functional requirement 4).
 // =============================================================================
 
+import { authorizeReport } from "../authz/reportPolicy";
+import { assertCanReadProjectSummary } from "../authz/reviewPolicy";
 import { type Db, query } from "../db";
 import { notFound } from "../errors";
+import { commentAad, fieldCipher } from "../security/crypto";
+import type { Principal } from "../security/jwt";
+import { roundToDay } from "./reviews";
 import { compositeScore, LETTERS, mean, median, round2, stdDev } from "./scoring";
 
 interface AggReviewRow {
   id: string;
   project_id: string;
-  reviewer_id: string;
+  reviewer_sub: string;
   reviewer_role: "faculty_instructor" | "student_peer";
   reviewer_name: string;
   comment: string | null;
@@ -117,9 +129,9 @@ async function loadReviews(db: Db, projectIds: string[]): Promise<AggReviewRow[]
   if (projectIds.length === 0) return [];
   const result = await query<AggReviewRow>(
     db,
-    `SELECT r.id, r.project_id, r.reviewer_id, r.reviewer_role, u.name AS reviewer_name, r.comment,
+    `SELECT r.id, r.project_id, r.reviewer_sub, r.reviewer_role, u.name AS reviewer_name, r.comment,
             r.total_score, r.grade_points, r.letter_grade, r.created_at
-     FROM reviews r JOIN users u ON u.id = r.reviewer_id
+     FROM reviews r JOIN users u ON u.id = r.reviewer_sub
      WHERE r.project_id = ANY($1::uuid[])
      ORDER BY r.created_at`,
     [projectIds],
@@ -151,20 +163,25 @@ function splitByRole<T extends { reviewer_role: string }>(rows: T[]) {
   };
 }
 
-export async function projectSummary(db: Db, projectId: string) {
-  const projects = await loadProjects(db, "WHERE p.id::text = $1", [projectId]);
+/** T-22: the peer block is omitted until at least this many peer reviews exist. */
+export const MIN_PEER_REVIEWS_FOR_SUMMARY = 3;
+
+export async function projectSummary(db: Db, principal: Principal, projectId: string) {
+  const projects = await loadProjects(db, "WHERE p.id = $1", [projectId]);
   if (projects.length === 0) throw notFound("Project");
+  assertCanReadProjectSummary(principal, projectId);
   const project = projects[0];
   const reviews = splitByRole(await loadReviews(db, [project.id]));
   const criteria = splitByRole(await loadCriterionMeans(db, [project.id]));
   const faculty = buildBlock(reviews.faculty, criteria.faculty);
-  const peer = buildBlock(reviews.peer, criteria.peer);
+  // Below the threshold the peer block (and its share of the composite) is withheld.
+  const peer = reviews.peer.length >= MIN_PEER_REVIEWS_FOR_SUMMARY ? buildBlock(reviews.peer, criteria.peer) : null;
   return {
     project: { id: project.id, title: project.title, course_id: project.course_id, lab_id: project.lab_id },
     rubric: project.rubric_id ? { id: project.rubric_id, title: project.rubric_title } : null,
     faculty_evaluations: faculty,
     peer_reviews: peer,
-    composite_score: compositeScore(faculty.mean_score, peer.mean_score),
+    composite_score: compositeScore(faculty.mean_score, peer ? peer.mean_score : null),
     generated_at: new Date().toISOString(),
   };
 }
@@ -177,6 +194,7 @@ export interface ReportFilter {
   sort?: string;
   order?: string;
   include_comments?: boolean;
+  comment_contains?: string;
 }
 
 export interface ReportRow {
@@ -207,7 +225,9 @@ export interface ReportComment {
   created_at: string;
 }
 
-export async function buildReport(db: Db, filter: ReportFilter) {
+export async function buildReport(db: Db, principal: Principal, filter: ReportFilter) {
+  // Authorization first: which projects may this caller see at all?
+  const maySeeProject = authorizeReport(principal, filter);
   const where: string[] = [];
   const values: unknown[] = [];
   if (filter.course_id) {
@@ -220,9 +240,9 @@ export async function buildReport(db: Db, filter: ReportFilter) {
   }
   if (filter.project_id) {
     values.push(filter.project_id);
-    where.push(`p.id::text = $${values.length}`);
+    where.push(`p.id = $${values.length}`);
   }
-  const projects = await loadProjects(db, where.length ? `WHERE ${where.join(" AND ")}` : "", values);
+  const projects = (await loadProjects(db, where.length ? `WHERE ${where.join(" AND ")}` : "", values)).filter((p) => maySeeProject(p.id));
   const ids = projects.map((p) => p.id);
   const reviews = await loadReviews(db, ids);
   const criteria = await loadCriterionMeans(db, ids);
@@ -278,22 +298,31 @@ export async function buildReport(db: Db, filter: ReportFilter) {
     return (av as number | string) < (bv as number | string) ? -dir : dir;
   });
 
+  // Comments: decrypted only here, after authorizeReport and only for the
+  // projects in the authorized scope; keyword search filters in memory.
   const includedIds = new Set(rows.map((r) => r.project_id));
-  const comments: ReportComment[] = filter.include_comments
-    ? reviews
-        .filter((r) => includedIds.has(r.project_id))
-        .filter((r) => filter.min_score === undefined || r.total_score >= filter.min_score)
-        .map((r) => ({
-          review_id: r.id,
-          project_id: r.project_id,
-          reviewer_role: r.reviewer_role,
-          reviewer: r.reviewer_role === "student_peer" ? "Anonymous Peer" : r.reviewer_name,
-          total_score: r.total_score,
-          letter_grade: r.letter_grade,
-          comment: r.comment,
-          created_at: r.created_at.toISOString(),
-        }))
-    : [];
+  const needle = filter.comment_contains?.toLowerCase();
+  const cipher = fieldCipher();
+  const comments: ReportComment[] =
+    filter.include_comments || needle !== undefined
+      ? reviews
+          .filter((r) => includedIds.has(r.project_id))
+          .filter((r) => filter.min_score === undefined || r.total_score >= filter.min_score)
+          .map((r) => {
+            const peer = r.reviewer_role === "student_peer";
+            return {
+              review_id: r.id,
+              project_id: r.project_id,
+              reviewer_role: r.reviewer_role,
+              reviewer: peer ? "Anonymous Peer" : r.reviewer_name,
+              total_score: r.total_score,
+              letter_grade: r.letter_grade,
+              comment: cipher.decryptNullable(r.comment, commentAad(r.id)),
+              created_at: (peer ? roundToDay(r.created_at) : r.created_at).toISOString(),
+            };
+          })
+          .filter((c) => needle === undefined || (c.comment ?? "").toLowerCase().includes(needle))
+      : [];
 
   return {
     scope: { course_id: filter.course_id ?? null, lab_id: filter.lab_id ?? null, project_id: filter.project_id ?? null },
@@ -305,9 +334,13 @@ export async function buildReport(db: Db, filter: ReportFilter) {
   };
 }
 
-function csvCell(value: unknown): string {
+/** Cells starting with these characters are interpreted as formulas by spreadsheets (V-08). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+export function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  let s = String(value);
+  if (FORMULA_START.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

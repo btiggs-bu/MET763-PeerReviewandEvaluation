@@ -3,12 +3,16 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt; full verbatim text in /.ai_logs/); PA3 measured run iteration 1
+//   "harden the service (Layers A-E + SERVICE CONTEXT)": added who teaches
+//   which course/lab (membership data for row-level authorization)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - CI: build + unit + API integration tests in .github/workflows/devsecops.yml
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - PA3: tests/security-unit.test.ts (authorization policy) and integration tests
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: local static mock data for data owned by other Project Portal
 //   services (users, courses, labs, projects). Seeded into reference tables at
@@ -76,4 +80,20 @@ export const PROJECTS: MockProject[] = [
   { id: "30000000-0000-4000-8000-000000000005", title: "Accessible Campus Map", courseId: "CS501", labId: "lab_hci", memberIds: ["20000000-0000-4000-8000-000000000006"] },
   { id: "30000000-0000-4000-8000-000000000006", title: "Voice Interface Usability Study", courseId: "CS501", labId: "lab_hci", memberIds: ["20000000-0000-4000-8000-000000000001"] },
   { id: "30000000-0000-4000-8000-000000000007", title: "Swarm Drone Mesh Network", courseId: "EC544", labId: "lab_robotics", memberIds: ["20000000-0000-4000-8000-000000000002"] },
+];
+
+/**
+ * Teaching assignments (PA3): which faculty_instructor teaches which course and
+ * lab. Authorization reads memberships ONLY from this file, never from tokens.
+ */
+export interface TeachingAssignment {
+  userId: string;
+  courseIds: string[];
+  labIds: string[];
+}
+
+export const TEACHING: TeachingAssignment[] = [
+  { userId: "10000000-0000-4000-8000-000000000001", courseIds: ["CS763"], labIds: ["lab_cybersec"] }, // Dr. Elena Ruiz
+  { userId: "10000000-0000-4000-8000-000000000002", courseIds: ["CS501"], labIds: ["lab_hci"] }, // Prof. Marcus Lee
+  { userId: "10000000-0000-4000-8000-000000000003", courseIds: ["EC544"], labIds: ["lab_robotics"] }, // Dr. Priya Nair
 ];

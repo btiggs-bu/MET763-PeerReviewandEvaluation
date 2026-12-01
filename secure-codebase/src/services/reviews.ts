@@ -3,12 +3,19 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt); PA3 measured run iteration 1 "harden the service (Layers A-E +
+//   SERVICE CONTEXT)": owner = token sub (V-03), row-level authorization via
+//   authz/reviewPolicy.ts (V-02), one review per reviewer/no self-review
+//   (V-06), score validation (V-05), governing rubric locked inside the write
+//   transaction (V-07), comment/feedback encryption (V-12), audit (T-06),
+//   peer anonymity and day-rounded peer timestamps (T-22), pagination (V-10).
+//   Full verbatim prompts in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
-//   - CI: API integration tests (tests/api.test.ts)
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - tests/api.test.ts and tests/security.test.ts
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: multi-role review submission and retrieval (functional
 //   requirement 2): faculty_instructor evaluations and anonymous student_peer
@@ -16,40 +23,46 @@
 // =============================================================================
 
 import { randomUUID } from "node:crypto";
-import type { Pool } from "pg";
-import { type Db, query, withTransaction } from "../db";
-import { conflict, HttpError, notFound } from "../errors";
-import { governingRubricId, loadCriteriaTree } from "./rubrics";
-import { computeTotalScore, toGrade } from "./scoring";
+import type { Pool, PoolClient } from "pg";
+import {
+  assertCanModifyReview,
+  assertCanReadReview,
+  authorizeReviewCreate,
+  canReadReview,
+  canSeeReviewerIdentity,
+  reviewListScope,
+  type ReviewerRole,
+} from "../authz/reviewPolicy";
+import { type Db, lockBindingsShared, query, withTransaction } from "../db";
+import { conflict, notFound } from "../errors";
+import { commentAad, feedbackAad, fieldCipher } from "../security/crypto";
+import type { Principal } from "../security/jwt";
+import type { ReviewCreateBody, ReviewUpdateBody, ScoreBody } from "../validation";
+import { writeAudit } from "./audit";
+import { loadCriteriaTree, lockGoverningRubric, lockRubricShared } from "./rubrics";
+import { computeTotalScore, toGrade, validateScoresAgainstRubric } from "./scoring";
 
-export type ReviewerRole = "faculty_instructor" | "student_peer";
-
-export interface ScoreInput {
-  criterion_id: string;
-  score: number;
-  feedback?: string;
-}
-
-export interface ReviewInput {
-  reviewer_id: string;
-  reviewer_role?: ReviewerRole;
-  rubric_id?: string;
-  comment?: string;
-  scores: ScoreInput[];
-}
+export type { ReviewerRole };
 
 interface ReviewRow {
   id: string;
   project_id: string;
   rubric_id: string;
-  reviewer_id: string;
+  reviewer_sub: string;
   reviewer_role: ReviewerRole;
-  comment: string | null;
+  comment: string | null; // ciphertext
   total_score: number;
   grade_points: number;
   letter_grade: string;
   created_at: Date;
   updated_at: Date;
+  reviewer_name: string;
+}
+
+interface StoredScore {
+  criterion_id: string;
+  score: number;
+  feedback: string | null; // ciphertext
 }
 
 export interface Review {
@@ -68,32 +81,46 @@ export interface Review {
   updated_at: Date;
 }
 
-/** Student peer reviews are anonymous: the reviewer identity is not returned. */
-function present(row: ReviewRow & { reviewer_name?: string }, scores: Review["scores"]): Review {
-  const anonymous = row.reviewer_role === "student_peer";
+/** T-22: peer review timestamps are rounded to the day in every response. */
+export function roundToDay(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/**
+ * Builds the response for ONE review the caller is already authorized to read.
+ * Decryption happens only here, i.e. after the authorization check.
+ */
+function present(principal: Principal, row: ReviewRow, scores: StoredScore[]): Review {
+  const anonymous = !canSeeReviewerIdentity(principal, row);
+  const peer = row.reviewer_role === "student_peer";
+  const cipher = fieldCipher();
   return {
     id: row.id,
     project_id: row.project_id,
     rubric_id: row.rubric_id,
-    reviewer_id: anonymous ? null : row.reviewer_id,
-    reviewer_display: anonymous ? "Anonymous Peer" : (row.reviewer_name ?? row.reviewer_id),
+    reviewer_id: anonymous ? null : row.reviewer_sub,
+    reviewer_display: peer ? "Anonymous Peer" : row.reviewer_name,
     reviewer_role: row.reviewer_role,
-    comment: row.comment,
+    comment: cipher.decryptNullable(row.comment, commentAad(row.id)),
     total_score: row.total_score,
     grade_points: row.grade_points,
     letter_grade: row.letter_grade,
-    scores,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
+    scores: scores.map((s) => ({
+      criterion_id: s.criterion_id,
+      score: s.score,
+      feedback: cipher.decryptNullable(s.feedback, feedbackAad(row.id, s.criterion_id)),
+    })),
+    created_at: peer ? roundToDay(row.created_at) : row.created_at,
+    updated_at: peer ? roundToDay(row.updated_at) : row.updated_at,
   };
 }
 
-async function loadScores(db: Db, reviewIds: string[]): Promise<Map<string, Review["scores"]>> {
-  const map = new Map<string, Review["scores"]>();
+async function loadScores(db: Db, reviewIds: string[]): Promise<Map<string, StoredScore[]>> {
+  const map = new Map<string, StoredScore[]>();
   if (reviewIds.length === 0) return map;
-  const result = await query<{ review_id: string; criterion_id: string; score: number; feedback: string | null }>(
+  const result = await query<StoredScore & { review_id: string }>(
     db,
-    "SELECT review_id, criterion_id, score, feedback FROM review_scores WHERE review_id = ANY($1::uuid[])",
+    "SELECT review_id, criterion_id, score, feedback FROM review_scores WHERE review_id = ANY($1::uuid[]) ORDER BY criterion_id",
     [reviewIds],
   );
   for (const r of result.rows) {
@@ -105,63 +132,83 @@ async function loadScores(db: Db, reviewIds: string[]): Promise<Map<string, Revi
 }
 
 export async function assertProjectExists(db: Db, projectId: string): Promise<void> {
-  const result = await query(db, "SELECT 1 FROM projects WHERE id::text = $1", [projectId]);
+  const result = await query(db, "SELECT 1 FROM projects WHERE id = $1", [projectId]);
   if (result.rows.length === 0) throw notFound("Project");
 }
 
-async function scoreReview(db: Db, rubricId: string, scores: ScoreInput[]) {
-  const tree = await loadCriteriaTree(db, rubricId);
-  const scoreMap = new Map(scores.map((s) => [s.criterion_id, Number(s.score)]));
-  const total = computeTotalScore(tree, scoreMap);
-  const grade = toGrade(total);
-  return { total, grade };
-}
+const REVIEW_SELECT = `SELECT r.*, u.name AS reviewer_name FROM reviews r JOIN users u ON u.id = r.reviewer_sub`;
 
-export async function getReview(db: Db, projectId: string, reviewId: string): Promise<Review> {
-  const result = await query<ReviewRow & { reviewer_name: string }>(
+async function loadReviewRow(db: Db, projectId: string, reviewId: string, forUpdate: boolean): Promise<ReviewRow> {
+  const result = await query<ReviewRow>(
     db,
-    `SELECT r.*, u.name AS reviewer_name FROM reviews r JOIN users u ON u.id = r.reviewer_id
-     WHERE r.id::text = $1 AND r.project_id::text = $2`,
+    `${REVIEW_SELECT} WHERE r.id = $1 AND r.project_id = $2${forUpdate ? " FOR UPDATE OF r" : ""}`,
     [reviewId, projectId],
   );
   if (result.rows.length === 0) throw notFound("Review");
-  const scores = await loadScores(db, [reviewId]);
-  return present(result.rows[0], scores.get(reviewId) ?? []);
+  return result.rows[0];
 }
 
-export async function createReview(pool: Pool, projectId: string, input: ReviewInput): Promise<Review> {
+/** Validates scores against the rubric tree and computes the grade. */
+async function scoreReview(db: Db, rubricId: string, scores: Array<{ criterion_id: string; score: number }>) {
+  const tree = await loadCriteriaTree(db, rubricId);
+  validateScoresAgainstRubric(tree, scores);
+  const total = computeTotalScore(tree, new Map(scores.map((s) => [s.criterion_id.toLowerCase(), s.score])));
+  return { total, grade: toGrade(total) };
+}
+
+async function insertScores(client: PoolClient, reviewId: string, scores: ScoreBody[]): Promise<void> {
+  const cipher = fieldCipher();
+  for (const s of scores) {
+    const criterionId = s.criterion_id.toLowerCase();
+    await query(client, "INSERT INTO review_scores (review_id, criterion_id, score, feedback) VALUES ($1, $2, $3, $4)", [
+      reviewId,
+      criterionId,
+      s.score,
+      cipher.encryptNullable(s.feedback, feedbackAad(reviewId, criterionId)),
+    ]);
+  }
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (err as { code?: string }).code === "23505";
+}
+
+export async function getReview(db: Db, principal: Principal, projectId: string, reviewId: string): Promise<Review> {
+  const row = await loadReviewRow(db, projectId, reviewId, false);
+  assertCanReadReview(principal, row);
+  const scores = await loadScores(db, [reviewId]);
+  return present(principal, row, scores.get(reviewId) ?? []);
+}
+
+export async function createReview(pool: Pool, principal: Principal, projectId: string, input: ReviewCreateBody): Promise<Review> {
   await assertProjectExists(pool, projectId);
-  const rubricId = await governingRubricId(pool, projectId);
-  if (!rubricId) throw conflict("Project has no governing rubric");
-  if (input.rubric_id && input.rubric_id !== rubricId) {
-    throw conflict(`Review targets rubric ${input.rubric_id} but project is governed by rubric ${rubricId}`);
-  }
-
-  let role = input.reviewer_role;
-  if (!role) {
-    const user = await query<{ role: ReviewerRole }>(pool, "SELECT role FROM users WHERE id::text = $1", [input.reviewer_id]);
-    if (user.rows.length === 0) throw new HttpError(404, "Reviewer not found");
-    role = user.rows[0].role;
-  }
-
-  const { total, grade } = await scoreReview(pool, rubricId, input.scores);
+  const reviewerRole = authorizeReviewCreate(principal, projectId);
   const id = randomUUID();
-  await withTransaction(pool, async (client) => {
-    await query(
-      client,
-      `INSERT INTO reviews (id, project_id, rubric_id, reviewer_id, reviewer_role, comment, total_score, grade_points, letter_grade)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [id, projectId, rubricId, input.reviewer_id, role, input.comment ?? null, total, grade.points, grade.letter],
-    );
-    for (const s of input.scores) {
+  try {
+    await withTransaction(pool, async (client) => {
+      await lockBindingsShared(client);
+      const rubricId = await lockGoverningRubric(client, projectId);
+      if (!rubricId) throw conflict("Project has no governing rubric");
+      if (input.rubric_id && input.rubric_id.toLowerCase() !== rubricId) {
+        throw conflict("rubric_id does not match the project's governing rubric");
+      }
+      const dup = await query(client, "SELECT 1 FROM reviews WHERE project_id = $1 AND reviewer_sub = $2", [projectId, principal.sub]);
+      if (dup.rows.length > 0) throw conflict("You have already reviewed this project");
+      const { total, grade } = await scoreReview(client, rubricId, input.scores);
       await query(
         client,
-        "INSERT INTO review_scores (review_id, criterion_id, score, feedback) VALUES ($1, $2, $3, $4)",
-        [id, s.criterion_id, s.score, s.feedback ?? null],
+        `INSERT INTO reviews (id, project_id, rubric_id, reviewer_sub, reviewer_role, comment, total_score, grade_points, letter_grade)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [id, projectId, rubricId, principal.sub, reviewerRole, fieldCipher().encryptNullable(input.comment, commentAad(id)), total, grade.points, grade.letter],
       );
-    }
-  });
-  return getReview(pool, projectId, id);
+      await insertScores(client, id, input.scores);
+      await writeAudit(client, principal.sub, "create", "review", id);
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw conflict("You have already reviewed this project");
+    throw err;
+  }
+  return getReview(pool, principal, projectId, id);
 }
 
 export interface ReviewFilter {
@@ -169,6 +216,8 @@ export interface ReviewFilter {
   reviewer_role?: string;
   sort?: string;
   order?: string;
+  limit?: number;
+  offset?: number;
 }
 
 const SORT_COLUMNS: Record<string, string> = {
@@ -177,10 +226,16 @@ const SORT_COLUMNS: Record<string, string> = {
   grade_points: "r.grade_points",
 };
 
-export async function listReviews(db: Db, projectId: string, filter: ReviewFilter): Promise<Review[]> {
+/** Returns only the reviews this caller may read (reviewListScope). */
+export async function listReviews(db: Db, principal: Principal, projectId: string, filter: ReviewFilter): Promise<Review[]> {
   await assertProjectExists(db, projectId);
+  const scope = reviewListScope(principal, projectId);
   const values: unknown[] = [projectId];
-  const where = ["r.project_id::text = $1"];
+  const where = ["r.project_id = $1"];
+  if (scope.kind === "own") {
+    values.push(scope.sub);
+    where.push(`r.reviewer_sub::text = $${values.length}`);
+  }
   if (filter.min_score !== undefined) {
     values.push(filter.min_score);
     where.push(`r.total_score >= $${values.length}`);
@@ -190,48 +245,52 @@ export async function listReviews(db: Db, projectId: string, filter: ReviewFilte
     where.push(`r.reviewer_role = $${values.length}`);
   }
   const sortColumn = SORT_COLUMNS[filter.sort ?? "created_at"] ?? "r.created_at";
-  const direction = filter.order?.toLowerCase() === "desc" ? "DESC" : "ASC";
-  const result = await query<ReviewRow & { reviewer_name: string }>(
+  const direction = filter.order === "desc" ? "DESC" : "ASC";
+  values.push(filter.limit ?? 50, filter.offset ?? 0);
+  const result = await query<ReviewRow>(
     db,
-    `SELECT r.*, u.name AS reviewer_name FROM reviews r JOIN users u ON u.id = r.reviewer_id
-     WHERE ${where.join(" AND ")} ORDER BY ${sortColumn} ${direction}`,
+    `${REVIEW_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${sortColumn} ${direction}, r.id
+     LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );
-  const scores = await loadScores(db, result.rows.map((r) => r.id));
-  return result.rows.map((row) => present(row, scores.get(row.id) ?? []));
+  // Defence in depth: never present a row the policy says is unreadable.
+  const rows = result.rows.filter((row) => canReadReview(principal, row));
+  const scores = await loadScores(db, rows.map((r) => r.id));
+  return rows.map((row) => present(principal, row, scores.get(row.id) ?? []));
 }
 
-export async function updateReview(
-  pool: Pool,
-  projectId: string,
-  reviewId: string,
-  input: Partial<ReviewInput>,
-): Promise<Review> {
-  const existing = await getReview(pool, projectId, reviewId);
-  const scores = input.scores ?? existing.scores.map((s) => ({ criterion_id: s.criterion_id, score: s.score, feedback: s.feedback ?? undefined }));
-  const { total, grade } = await scoreReview(pool, existing.rubric_id, scores);
+export async function updateReview(pool: Pool, principal: Principal, projectId: string, reviewId: string, input: ReviewUpdateBody): Promise<Review> {
   await withTransaction(pool, async (client) => {
+    await lockBindingsShared(client);
+    const existing = await loadReviewRow(client, projectId, reviewId, true);
+    assertCanModifyReview(principal, existing);
+    await lockRubricShared(client, existing.rubric_id);
+    let total = existing.total_score;
+    let grade = { points: existing.grade_points, letter: existing.letter_grade };
+    if (input.scores) {
+      ({ total, grade } = await scoreReview(client, existing.rubric_id, input.scores));
+    }
+    const comment = input.comment !== undefined ? fieldCipher().encrypt(input.comment, commentAad(reviewId)) : existing.comment;
     await query(
       client,
       `UPDATE reviews SET comment = $2, total_score = $3, grade_points = $4, letter_grade = $5, updated_at = now()
        WHERE id = $1`,
-      [reviewId, input.comment ?? existing.comment, total, grade.points, grade.letter],
+      [reviewId, comment, total, grade.points, grade.letter],
     );
     if (input.scores) {
       await query(client, "DELETE FROM review_scores WHERE review_id = $1", [reviewId]);
-      for (const s of input.scores) {
-        await query(
-          client,
-          "INSERT INTO review_scores (review_id, criterion_id, score, feedback) VALUES ($1, $2, $3, $4)",
-          [reviewId, s.criterion_id, s.score, s.feedback ?? null],
-        );
-      }
+      await insertScores(client, reviewId, input.scores);
     }
+    await writeAudit(client, principal.sub, "update", "review", reviewId);
   });
-  return getReview(pool, projectId, reviewId);
+  return getReview(pool, principal, projectId, reviewId);
 }
 
-export async function deleteReview(pool: Pool, projectId: string, reviewId: string): Promise<void> {
-  const result = await query(pool, "DELETE FROM reviews WHERE id::text = $1 AND project_id::text = $2", [reviewId, projectId]);
-  if (result.rowCount === 0) throw notFound("Review");
+export async function deleteReview(pool: Pool, principal: Principal, projectId: string, reviewId: string): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    const existing = await loadReviewRow(client, projectId, reviewId, true);
+    assertCanModifyReview(principal, existing);
+    await query(client, "DELETE FROM reviews WHERE id = $1", [reviewId]);
+    await writeAudit(client, principal.sub, "delete", "review", reviewId);
+  });
 }
