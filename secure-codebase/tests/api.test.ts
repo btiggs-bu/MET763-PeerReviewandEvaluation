@@ -2,54 +2,53 @@
 // Language/Stack: TypeScript 5.9 | Node.js 22 built-in test runner + fetch
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "Write API integration tests for every endpoint and run them
-//   in the pipeline" (PA2 happy-path prompt; full verbatim text in /.ai_logs/)
+//   in the pipeline" (PA2 happy-path prompt); PA3 measured run iteration 1
+//   "harden the service (Layers A-E + SERVICE CONTEXT)", Layer D1: same tests,
+//   now sending valid tokens for the right users/roles. Full verbatim prompts
+//   in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
-//   - CI: run by `npm run test:integration` against the docker compose stack
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - npm run test:integration (PostgreSQL from docker compose up --build)
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: happy-path API integration tests for every Domain 3 endpoint.
-//   Runs against a live server (BASE_URL, default http://127.0.0.1:3000) backed
-//   by a fresh database; tests run in order and share state.
+//   PA3 changes (each required by a security rule, listed in the PA3 report):
+//   - the app runs in-process via tests/helpers/harness.ts (throwaway JWKS)
+//     instead of BASE_URL, and every call carries a token for the right user;
+//   - identity fields (reviewer_id, reviewer_role, created_by) removed from
+//     bodies (B2: now rejected with 400);
+//   - the lab_robotics rubric is managed by its lab instructor (Nair) and the
+//     rubric-mismatch / summary calls use users allowed to make them (B3/V-04);
+//   - project summary: the peer block is null below 3 peer reviews and the
+//     composite uses faculty scores only (T-22).
 // =============================================================================
 
 import assert from "node:assert/strict";
-import { before, test } from "node:test";
+import { after, before, test } from "node:test";
+import { Harness, type Json, P, U } from "./helpers/harness";
 
-const BASE_URL = process.env.BASE_URL ?? "http://127.0.0.1:3000";
-const API = `${BASE_URL}/api/v1/evaluations`;
-
-// Static mock data (src/mock/data.ts)
-const FACULTY_RUIZ = "10000000-0000-4000-8000-000000000001";
-const STUDENT_AVA = "20000000-0000-4000-8000-000000000001";
-const STUDENT_BEN = "20000000-0000-4000-8000-000000000002";
-const STUDENT_CHLOE = "20000000-0000-4000-8000-000000000003";
-const P1_SECURE_GRADE_PORTAL = "30000000-0000-4000-8000-000000000001"; // CS763, lab_cybersec
-const P2_THREAT_MODEL_VIS = "30000000-0000-4000-8000-000000000002"; // CS763, lab_cybersec
-const P3_PHISHING = "30000000-0000-4000-8000-000000000003"; // CS763, no lab
-const P4_ROVER = "30000000-0000-4000-8000-000000000004"; // CS501, lab_robotics
-const P7_DRONES = "30000000-0000-4000-8000-000000000007"; // EC544, lab_robotics
+const FACULTY_RUIZ = U.RUIZ;
+const FACULTY_NAIR = U.NAIR;
+const FACULTY_LEE = U.LEE;
+const STUDENT_AVA = U.AVA;
+const STUDENT_BEN = U.BEN;
+const STUDENT_CHLOE = U.CHLOE;
+const STUDENT_DIEGO = U.DIEGO;
+const P1_SECURE_GRADE_PORTAL = P.P1; // CS763, lab_cybersec
+const P2_THREAT_MODEL_VIS = P.P2; // CS763, lab_cybersec
+const P3_PHISHING = P.P3; // CS763, no lab
+const P4_ROVER = P.P4; // CS501, lab_robotics
+const P7_DRONES = P.P7; // EC544, lab_robotics
 const UNKNOWN_ID = "99999999-0000-4000-8000-000000000000";
 
-interface Json {
-  [key: string]: any;
-}
+let h: Harness;
+let BASE_URL = "";
 
-async function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: Json; text: string; headers: Headers }> {
-  const res = await fetch(`${path.startsWith("http") ? "" : API}${path}`, {
-    method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let parsed: Json = {};
-  try {
-    parsed = text ? JSON.parse(text) : {};
-  } catch {
-    parsed = {};
-  }
-  return { status: res.status, body: parsed, text, headers: res.headers };
+/** PA2 signature plus the caller whose token is sent. */
+async function call(method: string, path: string, body?: unknown, as: string = FACULTY_RUIZ) {
+  return h.call(method, path, as, body);
 }
 
 const state: {
@@ -67,7 +66,6 @@ const COURSE_RUBRIC = {
   description: "Course-wide rubric for CS763 final projects",
   scope_type: "course",
   scope_id: "CS763",
-  created_by: FACULTY_RUIZ,
   criteria: [
     {
       title: "Technical Implementation",
@@ -84,35 +82,31 @@ const COURSE_RUBRIC = {
 
 function scoresFor(functionality: number, quality: number, presentation: number, feedback?: string) {
   return [
-    { criterion_id: state.leaf.Functionality, score: functionality, feedback },
+    { criterion_id: state.leaf.Functionality, score: functionality, ...(feedback === undefined ? {} : { feedback }) },
     { criterion_id: state.leaf["Code Quality"], score: quality },
     { criterion_id: state.leaf.Presentation, score: presentation },
   ];
 }
 
 before(async () => {
-  for (let i = 0; i < 60; i++) {
-    try {
-      const res = await fetch(`${BASE_URL}/health/ready`);
-      if (res.ok) return;
-    } catch {
-      // server not up yet
-    }
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-  throw new Error(`Service at ${BASE_URL} did not become ready`);
+  h = await Harness.start();
+  BASE_URL = h.baseUrl;
+});
+
+after(async () => {
+  await h.close();
 });
 
 // ---- service probes -------------------------------------------------------
 
 test("GET /health and /health/ready report the service and database as up", async () => {
-  const health = await call("GET", `${BASE_URL}/health`);
+  const health = await h.call("GET", `${BASE_URL}/health`, null);
   assert.equal(health.status, 200);
   assert.equal(health.body.status, "ok");
-  const ready = await call("GET", `${BASE_URL}/health/ready`);
+  const ready = await h.call("GET", `${BASE_URL}/health/ready`, null);
   assert.equal(ready.status, 200);
   assert.equal(ready.body.database, "up");
-  const descriptor = await call("GET", `${BASE_URL}/api/v1`);
+  const descriptor = await h.call("GET", `${BASE_URL}/api/v1`, null);
   assert.equal(descriptor.status, 200);
 });
 
@@ -126,6 +120,7 @@ test("POST /rubrics creates a course-scoped rubric with hierarchical criteria an
   assert.equal(res.body.criteria.length, 2);
   assert.equal(res.body.criteria[0].subcriteria.length, 2);
   assert.equal(res.body.in_use, false);
+  assert.equal(res.body.created_by, FACULTY_RUIZ);
   assert.deepEqual([...res.body.bound_project_ids].sort(), [P1_SECURE_GRADE_PORTAL, P2_THREAT_MODEL_VIS, P3_PHISHING]);
   state.courseRubric = res.body;
   const tech = res.body.criteria[0];
@@ -139,7 +134,6 @@ test("POST /rubrics with project scope overrides the course rubric for that one 
     title: "Secure Grade Portal custom rubric",
     scope_type: "project",
     scope_id: P1_SECURE_GRADE_PORTAL,
-    created_by: FACULTY_RUIZ,
     criteria: [{ title: "Overall", weight: 1, max_points: 100 }],
   });
   assert.equal(res.status, 201);
@@ -151,13 +145,17 @@ test("POST /rubrics with project scope overrides the course rubric for that one 
 });
 
 test("POST /rubrics with lab scope binds lab projects that have no more specific rubric", async () => {
-  const res = await call("POST", "/rubrics", {
-    title: "Robotics Lab Demo Rubric",
-    scope_type: "lab",
-    scope_id: "lab_robotics",
-    created_by: FACULTY_RUIZ,
-    criteria: [{ title: "Demo", weight: 1, max_points: 50 }],
-  });
+  const res = await call(
+    "POST",
+    "/rubrics",
+    {
+      title: "Robotics Lab Demo Rubric",
+      scope_type: "lab",
+      scope_id: "lab_robotics",
+      criteria: [{ title: "Demo", weight: 1, max_points: 50 }],
+    },
+    FACULTY_NAIR,
+  );
   assert.equal(res.status, 201);
   assert.deepEqual([...res.body.bound_project_ids].sort(), [P4_ROVER, P7_DRONES]);
   state.labRubric = res.body;
@@ -190,13 +188,18 @@ test("GET /rubrics/{rubric_id} returns one rubric, 404 when unknown", async () =
 });
 
 test("PUT /rubrics/{rubric_id} updates a rubric that is not in use", async () => {
-  const res = await call("PUT", `/rubrics/${state.labRubric!.id}`, {
-    title: "Robotics Lab Demo Rubric v2",
-    criteria: [
-      { title: "Demo", weight: 2, max_points: 50 },
-      { title: "Report", weight: 1, max_points: 25 },
-    ],
-  });
+  const res = await call(
+    "PUT",
+    `/rubrics/${state.labRubric!.id}`,
+    {
+      title: "Robotics Lab Demo Rubric v2",
+      criteria: [
+        { title: "Demo", weight: 2, max_points: 50 },
+        { title: "Report", weight: 1, max_points: 25 },
+      ],
+    },
+    FACULTY_NAIR,
+  );
   assert.equal(res.status, 200);
   assert.equal(res.body.title, "Robotics Lab Demo Rubric v2");
   assert.equal(res.body.criteria.length, 2);
@@ -207,8 +210,6 @@ test("PUT /rubrics/{rubric_id} updates a rubric that is not in use", async () =>
 
 test("POST /projects/{id}/reviews submits a faculty evaluation and computes the weighted score", async () => {
   const res = await call("POST", `/projects/${P2_THREAT_MODEL_VIS}/reviews`, {
-    reviewer_id: FACULTY_RUIZ,
-    reviewer_role: "faculty_instructor",
     rubric_id: state.courseRubric!.id,
     comment: "Solid threat model, presentation ran long.",
     scores: scoresFor(9, 8, 15, "All features worked in the demo."),
@@ -218,28 +219,36 @@ test("POST /projects/{id}/reviews submits a faculty evaluation and computes the 
   assert.equal(res.body.letter_grade, "B-");
   assert.equal(res.body.grade_points, 2.7);
   assert.equal(res.body.reviewer_id, FACULTY_RUIZ);
+  assert.equal(res.body.reviewer_role, "faculty_instructor");
   assert.equal(res.body.scores.length, 3);
   state.facultyReviewId = res.body.id;
 });
 
 test("POST /projects/{id}/reviews accepts anonymous student peer reviews", async () => {
-  const first = await call("POST", `/projects/${P2_THREAT_MODEL_VIS}/reviews`, {
-    reviewer_id: STUDENT_AVA,
-    comment: "Excellent work!",
-    scores: scoresFor(10, 10, 20),
-  });
+  const first = await call(
+    "POST",
+    `/projects/${P2_THREAT_MODEL_VIS}/reviews`,
+    {
+      comment: "Excellent work!",
+      scores: scoresFor(10, 10, 20),
+    },
+    STUDENT_AVA,
+  );
   assert.equal(first.status, 201);
   assert.equal(first.body.reviewer_role, "student_peer");
   assert.equal(first.body.reviewer_id, null);
   assert.equal(first.body.reviewer_display, "Anonymous Peer");
   assert.equal(first.body.total_score, 100);
 
-  const second = await call("POST", `/projects/${P2_THREAT_MODEL_VIS}/reviews`, {
-    reviewer_id: STUDENT_BEN,
-    reviewer_role: "student_peer",
-    comment: "Needs more testing.",
-    scores: scoresFor(5, 5, 10),
-  });
+  const second = await call(
+    "POST",
+    `/projects/${P2_THREAT_MODEL_VIS}/reviews`,
+    {
+      comment: "Needs more testing.",
+      scores: scoresFor(5, 5, 10),
+    },
+    STUDENT_BEN,
+  );
   assert.equal(second.status, 201);
   assert.equal(second.body.total_score, 50);
   assert.equal(second.body.letter_grade, "F");
@@ -247,13 +256,18 @@ test("POST /projects/{id}/reviews accepts anonymous student peer reviews", async
 });
 
 test("POST /projects/{id}/reviews rejects a review that targets a rubric not governing the project", async () => {
-  const res = await call("POST", `/projects/${P2_THREAT_MODEL_VIS}/reviews`, {
-    reviewer_id: STUDENT_CHLOE,
-    rubric_id: state.labRubric!.id,
-    scores: [],
-  });
+  // Chloe is a member of P2 (self-review is now 403), so a non-member student is used.
+  const res = await call(
+    "POST",
+    `/projects/${P2_THREAT_MODEL_VIS}/reviews`,
+    {
+      rubric_id: state.labRubric!.id,
+      scores: [],
+    },
+    STUDENT_DIEGO,
+  );
   assert.equal(res.status, 409);
-  const missing = await call("POST", `/projects/${UNKNOWN_ID}/reviews`, { reviewer_id: STUDENT_CHLOE, scores: [] });
+  const missing = await call("POST", `/projects/${UNKNOWN_ID}/reviews`, { scores: [] }, STUDENT_CHLOE);
   assert.equal(missing.status, 404);
 });
 
@@ -280,18 +294,27 @@ test("GET /projects/{id}/reviews/{review_id} reads one review", async () => {
 });
 
 test("PUT /projects/{id}/reviews/{review_id} updates scores and recomputes the grade", async () => {
-  const extra = await call("POST", `/projects/${P3_PHISHING}/reviews`, {
-    reviewer_id: STUDENT_CHLOE,
-    scores: scoresFor(6, 6, 12),
-  });
+  const extra = await call(
+    "POST",
+    `/projects/${P3_PHISHING}/reviews`,
+    {
+      scores: scoresFor(6, 6, 12),
+    },
+    STUDENT_CHLOE,
+  );
   assert.equal(extra.status, 201);
   assert.equal(extra.body.total_score, 60);
   state.extraReviewId = extra.body.id;
 
-  const res = await call("PUT", `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`, {
-    comment: "Updated after the second demo.",
-    scores: scoresFor(10, 10, 20),
-  });
+  const res = await call(
+    "PUT",
+    `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`,
+    {
+      comment: "Updated after the second demo.",
+      scores: scoresFor(10, 10, 20),
+    },
+    STUDENT_CHLOE,
+  );
   assert.equal(res.status, 200);
   assert.equal(res.body.total_score, 100);
   assert.equal(res.body.letter_grade, "A");
@@ -299,9 +322,9 @@ test("PUT /projects/{id}/reviews/{review_id} updates scores and recomputes the g
 });
 
 test("DELETE /projects/{id}/reviews/{review_id} removes a review", async () => {
-  const res = await call("DELETE", `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`);
+  const res = await call("DELETE", `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`, undefined, STUDENT_CHLOE);
   assert.equal(res.status, 204);
-  const gone = await call("GET", `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`);
+  const gone = await call("GET", `/projects/${P3_PHISHING}/reviews/${state.extraReviewId}`, undefined, STUDENT_CHLOE);
   assert.equal(gone.status, 404);
 });
 
@@ -341,19 +364,12 @@ test("GET /projects/{id}/summary separates faculty and peer statistics", async (
   assert.equal(faculty.criterion_means.length, 3);
   assert.equal(faculty.grade_point_trend.length, 1);
 
-  const peer = res.body.peer_reviews;
-  assert.equal(peer.review_count, 2);
-  assert.equal(peer.mean_score, 75);
-  assert.equal(peer.std_dev, 25);
-  assert.equal(peer.min_score, 50);
-  assert.equal(peer.max_score, 100);
-  assert.equal(peer.mean_grade_points, 2);
-  assert.equal(peer.grade_distribution.A, 1);
-  assert.equal(peer.grade_distribution.F, 1);
+  // T-22: only 2 peer reviews exist, so the peer block is withheld and the
+  // composite uses the faculty mean only (PA2 expected peer stats and 80.04).
+  assert.equal(res.body.peer_reviews, null);
+  assert.equal(res.body.composite_score, 82.2);
 
-  assert.equal(res.body.composite_score, 80.04);
-
-  const empty = await call("GET", `/projects/${P4_ROVER}/summary`);
+  const empty = await call("GET", `/projects/${P4_ROVER}/summary`, undefined, FACULTY_LEE);
   assert.equal(empty.status, 200);
   assert.equal(empty.body.faculty_evaluations.review_count, 0);
   assert.equal(empty.body.faculty_evaluations.mean_score, null);
