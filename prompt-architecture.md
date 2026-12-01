@@ -13,7 +13,7 @@
 
 **Conceptual AI Contribution to this document:** ~70% (update after your final edits)
 **Summary of design-aid prompts:** Claude drafted the layered prompt from my PA2 `sast-triage-report.md`, `security-analysis.md`, the PA3 description, `PA3_domain_security_definitions.md` and the mock token issuer README. I made the design decisions (the 3 STRIDE threats, generation order, 403/404 policy, Trivy scope, peer threats), triaged the peer Semgrep result, and reviewed the final prompt.
-**Chat share link(s) or appendix path in ./.ai_logs/:** https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp
+**Chat share link(s) or appendix path in ./.ai_logs/:** design session: https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp · own measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR · verbatim prompt: `.ai_logs/pa3-measured-iteration-1-prompt.md`
 
 ---
 
@@ -26,7 +26,7 @@
 | Agent tool and version | Claude Code (Claude desktop app, Claude version 5.11492.5) |
 | Engine / provider | Anthropic |
 | Model string | `claude-opus-5-5` |
-| Operational mode | Autonomous agent loop on my Mac with access to the repository, Docker and Semgrep; one fresh session per iteration; no human input between the prompt and the agent's stop |
+| Operational mode | Local Claude Code session in the Claude desktop app on my Mac (access to the repository, Docker and Semgrep), **Auto mode** permissions (Claude checks each tool call and runs lower-risk ones without asking, blocks the rest); one session per iteration; no human input between the prompt and the agent's stop |
 | Hyperparameters changed from PA1 `Agent_environment.md` | None |
 
 ### 1.2 Test/Production Generation Order
@@ -38,7 +38,7 @@
 
 | Repository | Starting tag | Iterations used | Ending tag | Build result at pa3-measured |
 |---|---|---|---|---|
-| Own | `project-assignment-2` | [1 or 2] | pa3-measured | [Builds / Broken by agent] |
+| Own | `project-assignment-2` (code); run started at `751389e`, which only adds this document | 1 | pa3-measured | Builds |
 | Peer | `PA2` | [1 or 2] | pa3-measured | [Builds / Broken by agent] |
 
 ---
@@ -227,7 +227,15 @@ Stack: Node.js 22, TypeScript, Express 5, PostgreSQL 17 via `pg`.
 Code: project-assignment-2/functional-codebase/ (copy it to secure-codebase/
 at the repository root and make all changes there; leave the PA2 folder
 unchanged).
-Build: docker compose up --build   Tests: npm test (unit + integration)
+Build wiring: the root Dockerfile and docker-compose.yml (build arg APP_DIR),
+.github/workflows/devsecops.yml (env APP_DIR) and sonar-project.properties
+currently point at project-assignment-2/functional-codebase. Repoint all of
+them to secure-codebase so the container and the CI scans (Semgrep,
+SonarQube, Trivy) use the hardened code.
+Build: cp .env.example .env (fill values), then docker compose up --build
+  (repository root)
+Tests: npm run test:unit and npm run test:integration in secure-codebase/
+  (integration tests need the PostgreSQL service running)
 SAST (same rulesets and version as my CI pipeline):
   docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.150.0 semgrep scan \
     --config p/typescript --config p/nodejs --config p/expressjs \
@@ -363,16 +371,18 @@ iteration 1. Continue under the same rules.
 
 | Repository | Scan output added (tool, file or excerpt location) |
 |---|---|
-| Own | [Semgrep (+ SonarQube if run) raw output from iteration 1, e.g. `.ai_logs/semgrep-own-iter1.txt`, or "not used"] |
+| Own | Not used. Iteration 2 was not run: Semgrep reported 0 findings after iteration 1 (and 0 at the PA2 baseline), so there was no scan output to add |
 | Peer | [Semgrep raw output from iteration 1, e.g. `.ai_logs/semgrep-peer-iter1.txt`, or "not used"] |
 
 ---
 
 ## SECTION 4: MEASURED RUN LOG
 
+**Correction note (2026-12-01):** the copy of this file committed in `751389e` before the run was missing six lines of Section 3.4.a (the "Build wiring" paragraph and the exact build/test commands). Those lines were added before the run and were part of the text actually sent to the agent (see `paste-own-iteration1.txt` and the agent's verbatim log `.ai_logs/pa3-measured-iteration-1-prompt.md`). This version records the prompt exactly as given. No other prompt text changed.
+
 | Date | Repository | Iteration | Agent stop reason | Scan tool(s) | Findings before / after | Notes |
 |---|---|---|---|---|---|---|
-| [2026-xx-xx] | Own | 1 | [] | Semgrep, SonarQube, Trivy | [13 CWEs + 3 threats / ] | [] |
+| 2026-11-30 | Own | 1 | Agent reported its Layer E checklist complete (all 13 CWEs and 3 threats marked fixed, build, tests, SAST and secrets grep run) | Semgrep, SonarQube, Trivy | Semgrep 0 / 0 (local: 136 rules, 31 files; CI: 136 rules, 32 files). SonarQube 1 (SQ-01, S5131) / 0 open issues, 0 hotspots, security rating A; SQ-01 shows "Fixed" only because the PA2 file left the analysis scope. Trivy dependencies 0 / 0, Dockerfile misconfigurations 0; base image 24 / 34 (out of scope, newer CVE data on the same `node:22-alpine` base). Manual scope: 13 CWEs + 3 threats / 14 resolved, 2 partial (V-10 CWE-770: `/reports` unpaginated; T-22: exact `created_at` ordering) | Start commit `751389e`, 2026-11-30 23:11 ET. Share link: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR. CI run 46580076929 (all 4 jobs passed; SonarQube quality gate failed only on new-code coverage 0% < 80%, because no coverage report is uploaded). My re-run: unit 23/23, integration 50/50. The session's first message was a mistyped `pbcopy` shell command (no instructions, no code changes); the prompt was the second message |
 | [2026-xx-xx] | Peer | 1 | [] | Semgrep | [Semgrep 1 (PS-01) + 3 threats / ] | [] |
 
 ---
