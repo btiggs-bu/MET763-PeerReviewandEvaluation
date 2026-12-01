@@ -36,7 +36,6 @@ export const LIMITS = {
   scoresMax: 200,
   pageSizeDefault: 50,
   pageSizeMax: 100,
-  reportPageSizeDefault: 20,
   offsetMax: 10000,
   searchMin: 2,
   searchMax: 100,

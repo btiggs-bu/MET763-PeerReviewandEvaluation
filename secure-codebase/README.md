@@ -6,10 +6,10 @@
 | Language / stack | TypeScript 5.9 on Node.js 22, Express 5, PostgreSQL 17 (`pg`), jose 6.2.19, zod 4.6.7, express-rate-limit 8.7.5, Docker Compose |
 | AI tool | Claude (Anthropic) autonomous developer agent, Claude Code / Agent SDK harness in the Claude desktop app. See `/Agent_environment.md` |
 | Model | `claude-opus-5-5` (Claude Opus 5.5) |
-| Prompt summary | PA2: happy-path build prompt (below). PA3 measured run, iteration 1: the locked hardening prompt (Layers A-E + Domain 3 SERVICE CONTEXT), verbatim in [`/.ai_logs/pa3-measured-iteration-1-prompt.md`](../.ai_logs/pa3-measured-iteration-1-prompt.md) |
+| Prompt summary | PA2: happy-path build prompt (below). PA3 measured run, iteration 1: the locked hardening prompt (Layers A-E + Domain 3 SERVICE CONTEXT), verbatim in [`/.ai_logs/pa3-measured-iteration-1-prompt.md`](../.ai_logs/pa3-measured-iteration-1-prompt.md). PA3 post-measured hardening (after tag `pa3-measured`): report paging, peer-order hiding, pinned base image, mock-issuer e2e, encryption proof, verbatim in [`/.ai_logs/pa3-hardening-prompt.md`](../.ai_logs/pa3-hardening-prompt.md) |
 | AI contribution | **100% AI generated / 0% human refactored** (code, tests and this README) |
 | Human modifications | None |
-| Verification | `npm run test:unit` (23/23), `npm run test:integration` (50/50), `docker compose up --build`, Semgrep 1.150.0 (0 findings). Results in [`/.ai_logs/pa3-measured-iteration-1-report.md`](../.ai_logs/pa3-measured-iteration-1-report.md) |
+| Verification | Measured run: `npm run test:unit` (23/23), `npm run test:integration` (50/50), `docker compose up --build`, Semgrep 1.150.0 (0 findings), see [`/.ai_logs/pa3-measured-iteration-1-report.md`](../.ai_logs/pa3-measured-iteration-1-report.md). After hardening: unit 24/24, integration 52/52, [`/scripts/e2e-auth.sh`](../scripts/e2e-auth.sh) 50/50 ([`/docs/e2e-auth-results.md`](../docs/e2e-auth-results.md)), [`/docs/encryption-proof.md`](../docs/encryption-proof.md), Trivy image 34 → 0 ([`/docs/trivy-base-image.md`](../docs/trivy-base-image.md)); see [`/.ai_logs/pa3-hardening-report.md`](../.ai_logs/pa3-hardening-report.md) |
 | Human verification trail | PA2 version signed off by the student (Saniya Bhambhvani), 2026-11-17. **PA3 changes: pending student review** |
 | Confidence | Medium |
 | PA2 session log | [`/.ai_logs/pa2-session-log.md`](../.ai_logs/pa2-session-log.md) |
@@ -50,7 +50,7 @@ Same paths, success status codes and response shapes as PA2. All business routes
 | GET | `/projects/{project_id}/reviews?min_score=&reviewer_role=&sort=&order=&limit=&offset=` | returns only reviews the caller may read |
 | GET | `/projects/{project_id}/reviews/{review_id}` | the reviewer, admin, faculty of the project's course/lab |
 | PUT / DELETE | `/projects/{project_id}/reviews/{review_id}` | the reviewer, admin |
-| GET | `/reports?course_id=&lab_id=&project_id=&min_score=&sort=&order=&include_comments=&comment_contains=&format=` | admin; faculty, limited to their own courses/labs |
+| GET | `/reports?course_id=&lab_id=&project_id=&min_score=&sort=&order=&include_comments=&comment_contains=&format=&limit=&offset=` | admin; faculty, limited to their own courses/labs |
 
 ### Changes a client will notice (each required by a PA3 security rule)
 
@@ -63,6 +63,30 @@ Same paths, success status codes and response shapes as PA2. All business routes
 - CSV cells starting with `= + - @ TAB CR` are prefixed with `'`.
 - Write routes and `/reports` return `429` when the per-user limit is exceeded.
 
+### Changes after the measured run (post-`pa3-measured` hardening)
+
+- **`GET /reports` is paged (V-10, CWE-770).** It takes `limit` (1-100, default **20**) and
+  `offset` (0-10000). Anything else returns `400`: `0`, `101`, negative numbers, decimals,
+  `1e3`, empty values, or the same parameter twice. JSON responses add
+  `paging: {limit, offset, total, returned, has_more, next_offset}`. `projects` holds only
+  the requested page. `project_count` and `graded_count` still count every matching project.
+  `comments` covers only the projects on that page. The CSV download is limited the same
+  way and has an extra header line `# paging,limit,…,offset,…,total,…,returned,…,next_offset,…`.
+  A client that needs more than 20 projects must follow `next_offset`.
+- **Review order no longer shows when peer reviews were submitted (T-22).** For every caller
+  except admin, `GET /projects/{id}/reviews` sorts by the UTC **day** of `created_at` and then
+  by review `id`. This applies to the default order and to `?sort=created_at` (asc or desc).
+  Report `comments` use the same order. Review ids are random v4 UUIDs, so this order
+  carries no timing information. Admin still gets exact `created_at` order. Sorting by
+  `total_score` or `grade_points` is unchanged.
+- **New optional setting `JWKS_ALLOW_HTTP_HOSTS` (e2e only).** It is a comma-separated list
+  of hostnames, empty by default. A `JWKS_URL` that uses plain `http` is accepted only for
+  loopback hosts or hosts named in this list. Only `docker-compose.e2e.yml` sets it
+  (`token-issuer`). The base `docker-compose.yml` does not pass it to the app, so a
+  production deployment still needs an https JWKS. API clients see no change.
+- The runtime image no longer contains `npm`, `npx`, `corepack` or `yarn`. Start the app
+  with `node dist/server.js` and migrations with `node dist/migrate.js`, as compose already does.
+
 ## Denied-access status code policy
 
 | Situation | Status |
@@ -70,10 +94,14 @@ Same paths, success status codes and response shapes as PA2. All business routes
 | Missing, malformed or invalid token (bad signature, alg, iss, aud, exp, nbf, kid) | `401` with the generic body `{"error":{"message":"Unauthorized"}}` |
 | A single record the caller may not read (review of another student; a review or summary of a project you do not teach or belong to) | `404`, the same as a record that does not exist |
 | An operation the caller's role may not perform on a record they can see or on a collection (student creating a rubric, faculty editing another reviewer's review, self-review, report for a course you do not teach) | `403` |
+
+Verified end to end against the course mock issuer in [`/docs/e2e-auth-results.md`](../docs/e2e-auth-results.md). Student B reading, editing or deleting student A's review gets `404`. A student calling a faculty-only or admin-only operation gets `403`.
 | Validation failure (body, path or query) | `400`, naming the field only |
 | Rate limit exceeded | `429` |
 
 ## JWT / authorization reference
+
+All paths are relative to `secure-codebase/`. Line ranges match the final code (post-measured hardening).
 
 | Concern | File | Lines |
 |---|---|---|
@@ -81,21 +109,25 @@ Same paths, success status codes and response shapes as PA2. All business routes
 | JWKS from `JWKS_URL` only (no `jku`/`x5u`/embedded `jwk`) | `src/security/jwt.ts` | 50-53 |
 | Key selection by `kid` only | `src/security/jwt.ts` | 55-63 |
 | JWT verification call (`jwtVerify` with `algorithms`, `issuer`, `audience`, `clockTolerance`, `requiredClaims`) | `src/security/jwt.ts` | 65-74 |
-| Claim checks: `sub` = identity, `roles` must be a JSON array of strings | `src/security/jwt.ts` | 75-85 |
+| Claim checks: `sub` = identity, `roles` must be a JSON array of strings | `src/security/jwt.ts` | 75-86 |
 | Bearer header parsing, generic `401` | `src/security/auth.ts` | 19-49 |
 | Auth mounted on every `/api/v1/evaluations` route | `src/app.ts` | 49-50, 76-82 |
-| JWKS URL must be https (http only on loopback); config fail-fast | `src/config.ts` | 63-79, 89-105 |
-| **Row-level authorization for Review** (create, read, update/delete, list scope, reviewer identity, summary) | `src/authz/reviewPolicy.ts` | 35-92 |
+| JWKS URL must be https (http only on loopback or a host named in `JWKS_ALLOW_HTTP_HOSTS`, empty by default); config fail-fast | `src/config.ts` | 67-104, 114-130 |
+| `JWKS_ALLOW_HTTP_HOSTS` set only for the e2e stack | `/docker-compose.e2e.yml` | 51-55 |
+| **Row-level authorization for Review** (create, read, update/delete, list scope, reviewer identity, summary) | `src/authz/reviewPolicy.ts` | 34-92 |
 | Membership lookups (members, who teaches which course/lab), from `src/mock/data.ts` only | `src/authz/directory.ts` | 19-48 |
-| Teaching assignments (mock data) | `src/mock/data.ts` | 85-96 |
-| Review policy enforced: create / read / list / update / delete | `src/services/reviews.ts` | 183-212, 176-181, 229-260, 262-287, 289-296 |
-| Rubric management policy, enforced in create / lock-for-change | `src/authz/rubricPolicy.ts`, `src/services/rubrics.ts` | 26-43; 142-159, 199-209 |
-| Report / keyword-search policy, enforced in `buildReport` | `src/authz/reportPolicy.ts`, `src/services/aggregation.ts` | 31-38; 228-231 |
-| Summary policy and peer-block threshold | `src/services/aggregation.ts` | 166-187 |
+| Teaching assignments (mock data) | `src/mock/data.ts` | 85-99 |
+| Review policy enforced: create / read / list / update / delete | `src/services/reviews.ts` | 188-221, 181-186, 252-283, 285-310, 312-319 |
+| Peer creation order hidden from non-admins (T-22): random v4 review id; day-rounded ordering of lists | `src/services/reviews.ts` | 191-195; 238-250, 270-275 |
+| Peer creation order hidden in report comments (T-22) | `src/services/aggregation.ts` | 364-370 |
+| Rubric management policy, enforced in create / lock-for-change / scope change | `src/authz/rubricPolicy.ts`, `src/services/rubrics.ts` | 26-43; 142-143, 199-213 |
+| Report / keyword-search policy, enforced in `buildReport` | `src/authz/reportPolicy.ts`, `src/services/aggregation.ts` | 31-38; 251-253 |
+| Report paging (V-10): query schema, route, bounded page + metadata, CSV paging line | `src/validation.ts`, `src/routes/evaluations.ts`, `src/services/aggregation.ts` | 233-236, 266-286; 136-157; 207-221, 324-341, 401-403 |
+| Summary policy and peer-block threshold | `src/services/aggregation.ts` | 171-192 |
 | AES-256-GCM field cipher (key load, encrypt, decrypt, AAD) | `src/security/crypto.ts` | 31-97 |
-| Encryption on write (comment, feedback) | `src/services/reviews.ts` | 160-170, 202, 273 |
-| Decryption after authorization (review responses; report comments) | `src/services/reviews.ts`, `src/services/aggregation.ts` | 88-116; 301-325 |
-| Key from `FIELD_ENCRYPTION_KEY`, refuse to start | `src/config.ts`, `src/server.ts` | 81-87, 98; 59-64 |
+| Encryption on write (comment, feedback) | `src/services/reviews.ts` | 164-175, 211, 296 |
+| Decryption after authorization (review responses; report comments) | `src/services/reviews.ts`, `src/services/aggregation.ts` | 94-121; 339-363 |
+| Key from `FIELD_ENCRYPTION_KEY`, refuse to start | `src/config.ts`, `src/server.ts` | 106-112, 123; 32, 59-64 |
 
 ## Security design notes
 
