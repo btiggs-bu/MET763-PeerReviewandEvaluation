@@ -3,12 +3,15 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt; full verbatim text in /.ai_logs/); PA3 measured run iteration 1
+//   "harden the service (Layers A-E + SERVICE CONTEXT)": rubric/binding lock
+//   helpers used inside write transactions (V-07)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
 //   - CI: build + unit + API integration tests in .github/workflows/devsecops.yml
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
 // File purpose: PostgreSQL pool, query helper and transaction helper.
 // =============================================================================
@@ -23,8 +26,8 @@ export type Db = Pool | PoolClient;
 
 let pool: Pool | undefined;
 
-export function getPool(databaseUrl: string | undefined): Pool {
-  pool ??= new Pool({ connectionString: databaseUrl, max: 10 });
+export function getPool(databaseUrl: string): Pool {
+  pool ??= new Pool({ connectionString: databaseUrl, max: 10, statement_timeout: 10_000 });
   return pool;
 }
 
@@ -49,6 +52,21 @@ export async function withTransaction<T>(p: Pool, fn: (client: PoolClient) => Pr
   } finally {
     client.release();
   }
+}
+
+/**
+ * Rubric bindings (which rubric governs which project) change only inside
+ * transactions holding this lock EXCLUSIVELY (rubric create/update/delete);
+ * review writes hold it SHARED while they read the governing rubric (V-07).
+ */
+const RUBRIC_BINDING_LOCK = 763002;
+
+export async function lockBindingsExclusive(client: PoolClient): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock($1)", [RUBRIC_BINDING_LOCK]);
+}
+
+export async function lockBindingsShared(client: PoolClient): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock_shared($1)", [RUBRIC_BINDING_LOCK]);
 }
 
 export async function pingDatabase(p: Pool | undefined): Promise<boolean> {

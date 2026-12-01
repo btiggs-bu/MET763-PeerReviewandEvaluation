@@ -1,0 +1,19 @@
+# Language/Stack: Docker Compose v2 override (local development / CI tests only)
+# Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
+# Prompt Summary: PA3 measured run iteration 1 "harden the service (Layers A-E +
+#   SERVICE CONTEXT)": integration tests need the PostgreSQL service reachable
+#   from the host (full verbatim prompt in /.ai_logs/)
+# AI Contribution: 100% AI generated / 0% human refactored
+# Human Modifications: none
+# Verification: npm run test:integration against `docker compose up --build`
+#   (this file is merged automatically); human review pending
+# Confidence: High
+# Publishes PostgreSQL on the LOOPBACK interface only, so the integration tests in
+# secure-codebase/tests can reach it. Compose merges this file automatically for
+# `docker compose up`; deploy with `docker compose -f docker-compose.yml up` to
+# keep the database unpublished.
+
+services:
+  db:
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"

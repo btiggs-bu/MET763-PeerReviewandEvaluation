@@ -1,32 +1,72 @@
 # Language/Stack: Docker Compose v2 (Node.js 22 app + PostgreSQL 17)
 # Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 # Prompt Summary: PA1 compose prompt; repointed by the PA2 prompt "Point the
-#   Dockerfile, compose file, Sonar config and devsecops.yml at functional-codebase/"
+#   Dockerfile, compose file, Sonar config and devsecops.yml at functional-codebase/";
+#   PA3 measured run iteration 1 "harden the service (Layers A-E + SERVICE
+#   CONTEXT)": secure-codebase, one-shot migrate service (DDL as owner), app as
+#   least-privilege runtime role (V-11), JWT / encryption-key / rate-limit env (E3)
 # AI Contribution: 100% AI generated / 0% human refactored
 # Human Modifications: none
-# Verification: CI compose up + API integration tests; human review signed off by the student (Saniya Bhambhvani), 2026-11-17
+# Verification: CI compose up + API integration tests; PA3: docker compose up --build
+#   (migrate exits 0, app healthy); human review: PA2 version signed off by the
+#   student (Saniya Bhambhvani), 2026-11-17; PA3 changes pending student review
 # Confidence: High
-# Runs project-assignment-2/functional-codebase (built by the root Dockerfile)
-# with its own single-tenant PostgreSQL database. No other services.
-# Usage: cp .env.example .env  (set POSTGRES_PASSWORD)  &&  docker compose up --build
+# Runs secure-codebase (built by the root Dockerfile) with its own single-tenant
+# PostgreSQL database.
+#   migrate - one-shot: schema + seed + runtime role, as the DB owner (POSTGRES_USER)
+#   app     - the API, connecting as APP_DB_USER (DML only, no DDL, audit_log INSERT/SELECT)
+#   db      - PostgreSQL 17; no host port here (docker-compose.override.yml publishes
+#             it on 127.0.0.1 for local tests; production uses -f docker-compose.yml only)
+# Usage: cp .env.example .env  (fill every value)  &&  docker compose up --build
+
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+  target: runtime
+  args:
+    APP_DIR: secure-codebase
 
 services:
+  migrate:
+    build: *app-build
+    # Same Dockerfile/stage as app (build cache makes it identical); separate tag
+    # because two services may not export the same image name in one build.
+    image: peer-review-evaluation-gateway-migrate:local
+    command: ["node", "dist/migrate.js"]
+    environment:
+      MIGRATION_DATABASE_URL: postgres://${POSTGRES_USER:-prg_owner}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-peer_review}
+      APP_DB_USER: ${APP_DB_USER:-prg_runtime}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    networks:
+      - prg-net
+
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runtime
-      args:
-        APP_DIR: project-assignment-2/functional-codebase
+    build: *app-build
     image: peer-review-evaluation-gateway:local
     environment:
       PORT: "3000"
-      DATABASE_URL: postgres://${POSTGRES_USER:-prg_app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-peer_review}
+      DATABASE_URL: postgres://${APP_DB_USER:-prg_runtime}:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-peer_review}
+      JWKS_URL: ${JWKS_URL:?set JWKS_URL in .env}
+      JWT_ISSUER: ${JWT_ISSUER:?set JWT_ISSUER in .env}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:?set JWT_AUDIENCE in .env}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?set FIELD_ENCRYPTION_KEY in .env}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+      RATE_LIMIT_WRITE_MAX: ${RATE_LIMIT_WRITE_MAX:-30}
+      RATE_LIMIT_REPORTS_MAX: ${RATE_LIMIT_REPORTS_MAX:-10}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     read_only: true
     tmpfs:
       - /tmp
@@ -40,7 +80,7 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-peer_review}
-      POSTGRES_USER: ${POSTGRES_USER:-prg_app}
+      POSTGRES_USER: ${POSTGRES_USER:-prg_owner}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - prg-db-data:/var/lib/postgresql/data
@@ -54,7 +94,6 @@ services:
     restart: unless-stopped
     networks:
       - prg-net
-    # No host port published: the database is reachable only from the app.
 
 networks:
   prg-net:

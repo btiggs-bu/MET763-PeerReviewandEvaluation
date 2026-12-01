@@ -3,47 +3,52 @@
 // Tool: Claude Code agent harness (Claude desktop app), model claude-opus-5-5
 // Prompt Summary: "build every Domain 3 requirement and endpoint from
 //   ProjectPortalDomainServices.pdf in functional-codebase/" (PA2 happy-path
-//   prompt; full verbatim text in /.ai_logs/)
+//   prompt); PA3 measured run iteration 1 "harden the service (Layers A-E +
+//   SERVICE CONTEXT)": refuse to start on bad config (B4), no DDL at start
+//   (V-11). Full verbatim prompts in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
-//   - CI: API integration tests (tests/api.test.ts)
-//   - Human review: signed off by the student (Saniya Bhambhvani), 2026-11-17
+//   - docker compose up --build; tests/security-unit.test.ts (config)
+//   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
+//     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
-// File purpose: process entry point: create schema, seed mock data, start HTTP.
+// File purpose: process entry point: validate config, wait for the database,
+//   start HTTP. Schema and seed data are created by src/migrate.ts (compose
+//   service "migrate"), never by this process.
 // =============================================================================
 
 import { createApp, SERVICE_NAME } from "./app";
-import { loadConfig } from "./config";
-import { closePool, getPool } from "./db";
-import { migrateAndSeed } from "./schema";
+import { ConfigError, loadConfig } from "./config";
+import { closePool, getPool, pingDatabase } from "./db";
+
+function logLine(level: "info" | "error", msg: string, extra: Record<string, unknown> = {}): void {
+  const line = JSON.stringify({ level, msg, time: new Date().toISOString(), ...extra });
+  if (level === "error") console.error(line);
+  else console.log(line);
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const pool = getPool(config.databaseUrl);
 
   // The database container can take a moment to accept connections.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await migrateAndSeed(pool);
-      break;
-    } catch (err) {
-      if (attempt >= 30) throw err;
-      console.log(`Database not ready (attempt ${attempt}), retrying...`);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
+  for (let attempt = 1; !(await pingDatabase(pool)); attempt++) {
+    if (attempt >= 30) throw new Error("Database not reachable");
+    logLine("info", "database not ready, retrying", { attempt });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 
-  const app = createApp(pool);
+  const app = createApp(pool, config);
   const server = app.listen(config.port, () => {
-    console.log(`${SERVICE_NAME} listening on port ${config.port}`);
+    logLine("info", `${SERVICE_NAME} listening`, { port: config.port });
   });
 
   const shutdown = (signal: string): void => {
-    console.log(`${signal} received, shutting down`);
+    logLine("info", "shutting down", { signal });
     server.close(() => {
       closePool()
-        .catch((err: unknown) => console.error("Error closing DB pool", err))
+        .catch(() => logLine("error", "error closing DB pool"))
         .finally(() => process.exit(0));
     });
   };
@@ -52,6 +57,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error("Fatal startup error", err);
+  // ConfigError messages name the variable, never its value.
+  const message = err instanceof ConfigError ? err.message : "Fatal startup error";
+  logLine("error", message, { name: (err as Error)?.name ?? "Error" });
   process.exit(1);
 });
