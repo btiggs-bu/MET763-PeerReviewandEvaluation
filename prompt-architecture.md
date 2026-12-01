@@ -389,6 +389,16 @@ iteration 1. Continue under the same rules.
 
 ## SECTION 5: POST-MEASURED HARDENING (OWN REPOSITORY ONLY)
 
+Prompt (verbatim): [`.ai_logs/pa3-hardening-prompt.md`](.ai_logs/pa3-hardening-prompt.md). Report: [`.ai_logs/pa3-hardening-report.md`](.ai_logs/pa3-hardening-report.md). Engine: Claude Code (Claude desktop app), `claude-opus-5-5`. Every row below was made after the `pa3-measured` tag (`a83edce`), and the tag was not moved.
+
 | Commit tag | Change | Reason |
 |---|---|---|
-| [HUMAN: / HYBRID: / AI:] | [e.g. update base image] | [Trivy TV-01 to TV-24, out of scope for the measured run] |
+| AI: `b4c45ae` | `GET /reports` paged: `limit` 1-100 (default 20), `offset` 0-10000, `400` on bad values; JSON `paging` metadata; CSV bounded the same way with a `# paging` line; comments only for the page's projects. Negative tests added | V-10 (CWE-770). The measured run bounded lists and bodies, but `/reports` still returned every authorized project in one response |
+| AI: `13ba3ec` | Non-admin review lists (default and `?sort=created_at`) and report comments ordered by UTC day, then random v4 review id. Test pins two opposite submission orders and shows identical non-admin output | T-22. Day-rounded timestamps alone still revealed peer submission order through the exact `created_at` sort |
+| AI: `a7a116a` | All Dockerfile stages pinned to `node:22.23.5-alpine3.24` (tag + digest, verified with `docker pull`). Runtime stage runs `apk upgrade` and removes npm/npx/corepack/yarn. Trivy image scan 34 → 0 ([`docs/trivy-base-image.md`](docs/trivy-base-image.md)) | Base-image and Trivy image findings were out of scope for the measured run (it used the floating `node:22-alpine`). All 23 Node findings were in npm's bundled packages |
+| AI: `e25fe48` | `JWKS_ALLOW_HTTP_HOSTS` opt-in (empty by default, unit-tested). `docker-compose.e2e.yml` runs the course mock issuer v1.0.0. `scripts/e2e-auth.sh`: 50/50 checks ([`docs/e2e-auth-results.md`](docs/e2e-auth-results.md)) | The measured run tested JWT handling only with throwaway in-process keys. This checks the shipped image against the course issuer's negative token set, with real user ids, and shows 401/403/404 end to end |
+| AI: `b2743cf` | `scripts/encryption-proof.sh` + [`docs/encryption-proof.md`](docs/encryption-proof.md): API-created review is stored as `v1:` ciphertext (psql), and plaintext is returned only to authorized callers | V-12 evidence on the running container, not only in the integration test |
+| AI: `3f4dcc2` | `secure-codebase/README.md`: JWT/authorization table line ranges match the final code, 404/403 policy linked to the e2e results, client-visible changes listed | Line references had drifted. The README must describe the code that is actually tagged |
+| AI: (the commit that adds this table, and the later commit that adds the report) | Section 5 filled. `.ai_logs/pa3-hardening-report.md` records the final Compose build, tests, Semgrep, Trivy, secrets check and CI result | Required record of the post-measured changes. These are documentation-only commits |
+
+The three `HUMAN:` commits after the tag (`1500d9a`, `8500ff9`, `dbac0d2`) are measured-run records (run logs, scan output, peer runtime checks) for Section 4. They change no code and are not listed above.
