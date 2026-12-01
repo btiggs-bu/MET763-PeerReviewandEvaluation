@@ -3,16 +3,20 @@
 # Prompt Summary: PA1 pipeline prompt; extended by the PA2 prompt "Write API
 #   integration tests for every endpoint and run them in the pipeline ... Point
 #   the Dockerfile, compose file, Sonar config and devsecops.yml at
-#   functional-codebase/" (full verbatim prompts in /.ai_logs/)
+#   functional-codebase/"; PA3 measured run iteration 1 "harden the service
+#   (Layers A-E + SERVICE CONTEXT)": APP_DIR=secure-codebase, full .env (runtime
+#   DB role, JWT, encryption key, rate limits), security test suites
+#   (full verbatim prompts in /.ai_logs/)
 # AI Contribution: 100% AI generated / 0% human refactored
 # Human Modifications: none
-# Verification: GitHub Actions runs (logs saved in pipeline-logs/); human review signed off by the student (Saniya Bhambhvani), 2026-11-17
+# Verification: GitHub Actions runs (logs saved in pipeline-logs/); human review: PA2 version signed off
+#   by the student (Saniya Bhambhvani), 2026-11-17; PA3 changes pending student review
 # Confidence: High
 #
 # DevSecOps pipeline for the Peer Review & Evaluation Gateway (Node.js/TypeScript).
 #   build     - npm ci, TypeScript compile, unit tests, multi-stage Docker build,
 #               docker compose up (app + PostgreSQL), API integration tests
-# Target: project-assignment-2/functional-codebase (PA2 Domain 3 service).
+# Target: secure-codebase (PA3 hardened Domain 3 service).
 #   trivy     - dependency (filesystem / package-lock) scan + container image scan
 #   semgrep   - SAST with TypeScript / Node.js / Docker / secrets rulesets
 #   sonarcloud- SAST + code quality on SonarQube Cloud
@@ -36,7 +40,7 @@ permissions:
   contents: read
 
 env:
-  APP_DIR: project-assignment-2/functional-codebase
+  APP_DIR: secure-codebase
   IMAGE_NAME: peer-review-evaluation-gateway
   TRIVY_IMAGE: aquasec/trivy:0.69.3
   SEMGREP_IMAGE: semgrep/semgrep:1.150.0
@@ -64,7 +68,7 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: npm run build
 
-      - name: Unit tests (scoring and statistics)
+      - name: Unit tests (scoring, statistics and security building blocks)
         working-directory: ${{ env.APP_DIR }}
         run: npm run test:unit
 
@@ -73,7 +77,11 @@ jobs:
 
       - name: Start app + database with docker compose
         run: |
-          echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
+          # Throwaway CI values only; nothing here is a real secret.
+          cp .env.example .env
+          sed -i -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" \
+                 -e "s|^APP_DB_PASSWORD=.*|APP_DB_PASSWORD=$(openssl rand -hex 16)|" \
+                 -e "s|^FIELD_ENCRYPTION_KEY=.*|FIELD_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
           docker compose up -d --build
           for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:3000/health/ready; then echo; break; fi
@@ -82,12 +90,12 @@ jobs:
           echo "--- /health";       curl -fsS http://127.0.0.1:3000/health; echo
           echo "--- /health/ready"; curl -fsS http://127.0.0.1:3000/health/ready; echo
           echo "--- /api/v1";       curl -fsS http://127.0.0.1:3000/api/v1; echo
+          echo "--- unauthenticated business route (expect 401)"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/evaluations/rubrics)" = "401"
           docker compose ps
 
-      - name: API integration tests (every Domain 3 endpoint)
+      - name: API + security integration tests (in-process app, throwaway JWKS, compose PostgreSQL)
         working-directory: ${{ env.APP_DIR }}
-        env:
-          BASE_URL: http://127.0.0.1:3000
         run: npm run test:integration
 
       - name: Compose logs and teardown
@@ -164,7 +172,7 @@ jobs:
             --config p/dockerfile --config p/secrets --config p/security-audit \
             --metrics off --text --sarif-output=reports/semgrep.sarif \
             --json-output=reports/semgrep.json \
-            "$APP_DIR" Dockerfile docker-compose.yml || true
+            "$APP_DIR" Dockerfile docker-compose.yml docker-compose.override.yml || true
 
       - name: Upload Semgrep report
         if: always()
