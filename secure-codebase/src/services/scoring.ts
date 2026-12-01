@@ -12,7 +12,7 @@
 //   - CI: unit tests (tests/scoring.test.ts) + API integration tests
 //   - PA3: tests/security-unit.test.ts (validateScoresAgainstRubric)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: pure scoring and statistics functions (no database access).
 // =============================================================================

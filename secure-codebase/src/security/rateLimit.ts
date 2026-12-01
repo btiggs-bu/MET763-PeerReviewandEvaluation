@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - tests/security.test.ts ("T-12 per-user rate limit returns 429")
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: per-user (token sub) rate limiters for write routes and
 //   /reports. Mounted after authentication. Limits come from env vars

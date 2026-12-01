@@ -12,7 +12,7 @@
 // Verification:
 //   - tests/api.test.ts and tests/security.test.ts
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: Express application: request log, health probes and API index
 //   (public), the authenticated /api/v1/evaluations router, 404 and a generic

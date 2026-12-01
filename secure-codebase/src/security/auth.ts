@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - tests/security.test.ts (missing/malformed/invalid token -> 401)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: Express middleware that requires a Bearer JWT and stores the
 //   verified Principal in res.locals. Any failure -> 401 with a generic body.

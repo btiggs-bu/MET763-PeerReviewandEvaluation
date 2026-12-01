@@ -15,7 +15,7 @@
 #   (migrate + app healthy); task 3: docker pull of the exact tag, Trivy
 #   0.69.3 image scan before/after (docs/trivy-base-image.md), `npm`/`npx`
 #   absent in the runtime image; human review: PA2 version signed off by the student
-#   (Saniya Bhambhvani), 2026-11-17; PA3 change pending student review
+#   (Saniya Bhambhvani), 2026-11-17; PA3 change reviewed by the student (Saniya Bhambhvani), 2026-12-01
 # Confidence: High
 # Builds secure-codebase (PA3 hardened Domain 3 service). The same image runs
 # the app (dist/server.js) and the one-shot migration (dist/migrate.js).

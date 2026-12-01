@@ -8,7 +8,7 @@
 // Verification:
 //   - tests/security.test.ts (student -> 403, faculty of another course -> 403,
 //     faculty report limited to their courses/labs)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: authorization policy for /reports and comment keyword search.
 //   admin: every project. faculty_instructor: only projects of courses/labs they

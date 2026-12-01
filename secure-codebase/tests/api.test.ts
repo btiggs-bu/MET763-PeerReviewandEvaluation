@@ -11,7 +11,7 @@
 // Verification:
 //   - npm run test:integration (PostgreSQL from docker compose up --build)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: happy-path API integration tests for every Domain 3 endpoint.
 //   PA3 changes (each required by a security rule, listed in the PA3 report):

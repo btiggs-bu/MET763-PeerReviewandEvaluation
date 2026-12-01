@@ -12,7 +12,7 @@
 // Verification:
 //   - npm run test:integration (PostgreSQL from docker compose up --build;
 //     throwaway keys and JWKS from tests/helpers/harness.ts)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: negative / security integration tests over HTTP against the
 //   real app and database. Each test fails on the PA2 behaviour and passes on

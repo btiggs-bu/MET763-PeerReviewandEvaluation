@@ -10,7 +10,7 @@
 // Verification:
 //   - CI: build + unit + API integration tests in .github/workflows/devsecops.yml
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: HTTP error type thrown by services and turned into responses.
 //   Messages are fixed, client-safe strings (never driver or runtime errors).

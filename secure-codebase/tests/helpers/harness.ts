@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - used by tests/api.test.ts and tests/security.test.ts (npm run test:integration)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: integration-test harness. At start it generates THROWAWAY key
 //   pairs (never written to disk), serves their public keys as a JWKS on a

@@ -11,7 +11,7 @@
 //   - tests/security-unit.test.ts (every schema rule with a bad value) and
 //     tests/security.test.ts (400 over HTTP, identity fields rejected,
 //     /reports limit/offset negative tests)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: strict request schemas for every body, path and query
 //   parameter. Unknown fields are rejected, so identity/owner/role fields

@@ -9,7 +9,7 @@
 // Verification:
 //   - tests/security-unit.test.ts (policy table) and tests/security.test.ts
 //     (BOLA read/update/delete, self-review, duplicate review, de-anonymization)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: THE row-level authorization policy for the primary resource
 //   Review (and the project summary derived from it). Every review read,

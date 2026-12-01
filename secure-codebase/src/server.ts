@@ -11,7 +11,7 @@
 // Verification:
 //   - docker compose up --build; tests/security-unit.test.ts (config)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: process entry point: validate config, wait for the database,
 //   start HTTP. Schema and seed data are created by src/migrate.ts (compose

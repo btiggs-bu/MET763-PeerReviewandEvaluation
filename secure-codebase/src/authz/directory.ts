@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - tests/security-unit.test.ts (authorization policy)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: read-only lookups over src/mock/data.ts (users, projects,
 //   project members, who teaches which course/lab). The only source of

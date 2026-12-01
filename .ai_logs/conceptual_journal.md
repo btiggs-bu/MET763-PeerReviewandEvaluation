@@ -146,3 +146,102 @@ My prompt was deliberately functional only: “build every Domain 3 requirement 
 | [2026-11-17] | SonarCloud project | Signed in through the built-in browser so the agent could read the SonarCloud Web API | Found `main` registered as a short-lived branch of the deleted `bootstrap-lockfile`. The earlier 0 results were inconclusive |
 | [2026-11-17] | SonarCloud branch config | Approved the fix (delete the short-lived `main` entry, rename the main branch to `main`) | Re-run 44027046164: build passed, 5/5 unit and 20/20 integration tests, SonarQube 1 BLOCKER (S5131) |
 | [2026-11-17] | SQ-01 / `evaluations.ts:119` | Checked SonarQube’s taint path against the code and response headers | False positive as XSS (text/csv attachment); true positive as reflected CSV injection, merged into V-08 |
+
+
+---
+
+<!-- AI_USAGE_LOG -->
+## AI Usage Log (PA3 entries)
+
+| Item | Value |
+|---|---|
+| Document | `/.ai_logs/conceptual_journal.md`: PA3 entries (appended below the PA2 entries) |
+| AI tool / model | Claude (Anthropic), `claude-opus-5-5`, Claude desktop app |
+| Conceptual AI contribution | **~70% AI drafted / ~30% human**. Claude drafted these entries in first person from my run logs, the agents' reports and the issues we caught together; I checked each point against my logs and the code. |
+| Prompt summary | "Finish all of the write-ups accordingly" |
+| Session links | Design/analysis: https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp · own run: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR · peer run: https://claude.ai/code/cshk_01Mj79JF3TBYBTY8ZkynWyHhR34fwtgzRSsCrsRGcymmKv · hardening: https://claude.ai/code/cshk_01Mj79JFa6fiKwgMyQmtb6faGdDkQZTVqFbQ29DXotcSGt |
+
+---
+<!-- /AI_USAGE_LOG -->
+
+# PROJECT ASSIGNMENT 3: Secure-by-Design Flip
+
+## PA3 SECTION 1: SYSTEM ENVIRONMENT & TOOL SPECIFICATION
+
+| Tool Context | Framework / Platform Name & Version | Underlying LLM Brain Model String | Operational Setting / Access Mode |
+|---|---|---|---|
+| Code Generation (measured runs + hardening) | Claude Code in the Claude desktop app (local sessions on my Mac) | `claude-opus-5-5` | Auto mode permissions; one session per measured iteration; no input from me during the measured runs |
+| Prompt design, verification, write-ups | Claude desktop app (chat, linked to my Mac folders) | `claude-opus-5-5` | Conversational; it read my repo and scan output, drafted documents, and could not push or open my partner's code |
+
+Telemetry: `phase3_trackA.md`, `phase3_trackB.md`, `pa3-measured-iteration-1-prompt.md`, `pa3-measured-iteration-1-report.md`, `pa3-hardening-prompt.md`, `pa3-hardening-report.md`, and the share links above.
+
+## PA3 SECTION 2: COGNITIVE REFLECTION — CODE GENERATION & COMPREHENSION
+
+### 2.1 The Architectural Flow of the Secured Request Path
+
+I traced the same route as in PA2, `POST /api/v1/evaluations/projects/{project_id}/reviews`, through the hardened code:
+
+1. **Parse:** `express.json` now has a 100 kB limit (it was 1 MB), and malformed JSON returns `400` instead of `500`.
+2. **Authenticate:** `src/security/auth.ts` takes the Bearer token and `src/security/jwt.ts` verifies it with `jose.jwtVerify`: only RS256/ES256, keys only from my `JWKS_URL` by `kid`, and `exp`, `iss`, `aud`, `sub` required. The result is a principal with `sub` and `roles`. In PA2 nothing happened at this step at all.
+3. **Rate limit:** `src/security/rateLimit.ts` counts writes per token `sub` (T-12).
+4. **Validate:** a strict zod schema in `src/validation.ts` rejects unknown fields, so `reviewer_id` and `reviewer_role` in the body now get `400`. In PA2 they decided who the reviewer was.
+5. **Authorize:** `authorizeReviewCreate` in `src/authz/reviewPolicy.ts` takes the review type from the token role, blocks project members (self-review) and faculty who don't teach the project.
+6. **Transaction:** the governing rubric is now read inside the same transaction as the insert with `FOR SHARE`, so a rubric can't change between the check and the write (the PA2 TOCTOU, V-07). The comment is encrypted with AES-256-GCM before the INSERT, and an `audit_log` row is written in the same transaction (T-06). A second review from the same reviewer hits the `UNIQUE (project_id, reviewer_sub)` constraint and returns `409`.
+7. **Respond:** the response is built after the authorization check; the comment is decrypted only for callers allowed to see it, and peer reviewer ids are hidden from everyone except admin.
+
+The agent kept the PA2 design (routes → services with SQL, a shared `pg` pool) and added two new layers: `src/security/` (authentication, crypto, rate limiting, request log) and `src/authz/` (one policy module per resource). Putting every authorization decision in one module per resource is what made the code reviewable: I could check V-02 by reading one 60-line file instead of every route.
+
+### 2.2 Defensive Edge-Case Evaluation (What I Checked Beyond the Agent's Tests)
+
+| # | Where | Edge case | What I found |
+|---|---|---|---|
+| 1 | `GET /reports` | A faculty member asks for a whole course with hundreds of projects | The agent marked CWE-770 "Fixed" but `/reports` had no pagination; its own weakness list (W-4) admitted it. I marked it partial and it was fixed after the tag (`b4c45ae`). |
+| 2 | Review lists, `?sort=created_at` | Timestamps rounded to the day, but sorting still uses the exact time | Peer review order (and so who wrote first) was still visible. Partial at `pa3-measured`; fixed in `13ba3ec` with a test that sends reviews in two opposite orders. |
+| 3 | `config.ts` JWKS URL check | Running the course mock issuer as a Docker service | The app accepts plain-http JWKS only on loopback, so it would refuse the issuer at `token-issuer:9000`. Fixed with an opt-in host list that is empty by default and set only in the e2e compose file. |
+| 4 | Token `sub` vs. mock users | A token for "alice" | My service only accepts `sub` values that are user ids in `mock/data.ts`, so e2e tokens had to use real UUIDs, not names. |
+| 5 | Mock issuer negative set | "Every negative token must get 401" | Three tokens in the set are meant to be accepted (`valid`, `valid_aud_array`, `valid_other_user`), and the last one must fail later with 404, not 401. |
+| 6 | `.env` after the agent's changes | `docker compose up` after the run | Failed until `POSTGRES_PASSWORD` was set; the agent also added `APP_DB_PASSWORD` and `FIELD_ENCRYPTION_KEY`. Configuration, not a code defect. |
+| 7 | Peer container | Is the Dockerfile fix real at runtime? | `docker compose exec app id` → `uid=10001(rbpdb)`, so the non-root fix works in the running container, not just in Semgrep. |
+
+### 2.3 The AI Agent's Behavior Under a Security-First Prompt
+
+The same model that skipped every security control in PA2 (because my prompt never asked for one) implemented all five PA3 minimum requirements in one iteration when the prompt stated them as testable rules. That is the main lesson of the flip: the agent does what the prompt and the tests measure.
+
+It still took shortcuts, just more subtle ones:
+- **Self-grading.** It reported every row as "Fixed" while listing the remaining gaps as "known weaknesses". If I had copied its table, two partial fixes would have been recorded as complete.
+- **Invented facts.** It added teaching assignments to the mock data. Like the 70/30 composite grade in PA2, this was reasonable but nobody specified it.
+- **Unrequested API changes.** `peer_reviews: null` below 3 peer reviews, faculty-only composite scores, admin unable to submit reviews, and in the peer repo 422 → 400 and admin-only user management. It listed them, which helped, but a client would break without warning.
+- **New code with a new finding.** In the peer repo, its own Semgrep run caught a logger call in code it had just written; it fixed it rather than suppressing the rule, which the prompt forbade.
+
+## PA3 SECTION 3: COGNITIVE REFLECTION — PROMPT AUTHORING & REMEDIATION DESIGN
+
+### 3.1 AI Collaboration Matrix
+
+1. **Prompt architecture (conversational, constraint-based).** I asked Claude to draft a layered prompt from my PA2 triage report, security analysis, the PA3 rules and the mock issuer README. I made the design decisions: the three STRIDE threats (T-06, T-12, T-22), "together" generation order, 404 for unreadable records / 403 for role-forbidden operations, and Trivy base-image CVEs out of scope for the measured run. Claude moved the draft into the official template.
+2. **Peer baseline (my own Semgrep run + triage).** I forked the peer repo, built it, ran Semgrep and triaged its one finding; Claude checked the flagged Dockerfile lines and wrote the triage note. The peer threats came from the Domain 4 rules, not from the peer's code or analysis.
+3. **Measured runs (autonomous agent, no input).** One fresh session per repository, prompt pasted as the message, nothing typed afterwards.
+4. **Verification (my checks + Claude's review).** I re-ran tests, Semgrep and runtime checks; Claude checked each fix against my code and read the CI and SonarCloud results through the browser. It was blocked from reading the peer's code, which matches the course rule, so the peer threats rest on the agent's report.
+5. **Hardening prompt (my draft, reviewed).** I wrote the step 8 prompt myself; Claude found three errors in it before I ran it (next section).
+
+### 3.2 Evaluation of Automated Conceptual "Blind Spots"
+
+- **The prompt I committed wasn't the prompt I sent.** The copy of `prompt-architecture.md` I committed as "locked" was an older version missing six lines of the service context (build wiring and test commands) that were in the text actually pasted. The mistake came from the AI's file sync, and we only caught it by comparing the committed file with the agent's verbatim log. I corrected the record in a later commit with a note. Lesson: verify the locked artifact against what was really sent.
+- **The CI would have scanned the wrong code.** My pipeline, Dockerfile and SonarQube config all pointed at the PA2 folder. If the agent had hardened `secure-codebase/` without repointing them, CI would have kept reporting on the unfixed PA2 code. I added an explicit build-wiring rule to my service context before the run.
+- **Scanners showed no improvement at all.** Semgrep found 0 issues on the PA2 code and 0 after; it cannot see BOLA, missing authentication or race conditions. SonarQube closed its only PA2 finding as "Fixed", but only because the scan scope moved to `secure-codebase/`, not because it re-checked the CSV fix. A clean scan is not evidence of remediation; the negative tests are.
+- **My own step 8 prompt had errors the AI caught.** I asked for e2e tests with users `alice` and `bob` (they don't exist in my mock data), expected every "negative" token to get 401 (three are meant to be accepted), and didn't account for my own https-only JWKS rule blocking the mock issuer in Docker. Checking the prompt against the code before running it saved a failed session.
+- **Pasting mistake.** In the first own-repo session I typed the `pbcopy` command into the agent instead of Terminal. It held no instructions and changed nothing, and I recorded it in the run log rather than hiding it.
+- **Peer verification is weaker by design.** I could confirm the peer's root-container fix (Semgrep and `uid=10001`), but the three threat fixes are the agent's claims plus its own tests.
+
+## PA3 SECTION 4: HUMAN VERIFICATION & AUDIT TRAIL LOG
+
+| Timestamp | Component Target | Testing/Auditing Methodology | Verified Outcome / Discovered Defect |
+|---|---|---|---|
+| [2026-11-30] | Peer repo at `PA2` | Forked with all branches, branch `pa3-peer` from `PA2`, `docker compose up --build` | Builds within the 30-minute limit |
+| [2026-11-30] | Peer repo at `PA2` | Semgrep 1.150.0 (`p/python`, `p/dockerfile`, `p/secrets`, `p/security-audit`) | 1 finding: `missing-user` at `Dockerfile:14`, true positive, CWE-250. First attempt scanned 0 files (wrong folder); re-ran from the repo root |
+| [2026-11-30] | Prompt architecture | Locked and committed before the run (`751389e`) | Later found the committed copy was missing six lines that were sent; corrected with a note |
+| [2026-12-01] | Own repo after iteration 1 | Re-ran unit and integration tests | 23/23 and 50/50 |
+| [2026-12-01] | Own repo after iteration 1 | Semgrep, CI run 46580076929, SonarCloud API | Semgrep 0; SonarQube 0 open issues (SQ-01 closed by scope change); Trivy 0 dependency findings, 34 base-image findings |
+| [2026-12-01] | Own repo, 16 result rows | Matched each agent claim to a named test and the fix code | 14 resolved; V-10 (CWE-770) and T-22 partial, which I recorded instead of the agent's "Fixed" |
+| [2026-12-01] | Peer repo after iteration 1 | Semgrep re-scan; `docker compose up`, `docker compose exec app id`; secrets check | 0 findings; builds; `uid=10001(rbpdb)`; no keys or `.env`/`.pem` tracked |
+| [2026-12-01] | Step 8 hardening prompt | Reviewed my draft against the code before running it | Fixed the test users, the negative-token expectations and the JWKS http rule |
+| [2026-12-01] | Final release | Reviewed the hardening report and generated evidence | Unit 24/24, integration 52/52, e2e 50/50, encryption proof 15/15, Trivy image 34 → 0, CI success |

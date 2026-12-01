@@ -8,7 +8,7 @@
 // Verification:
 //   - docker compose up --build (migrate service exits 0 before app starts);
 //     tests/security.test.ts (runtime role privileges)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: one-shot migration entry point (compose service "migrate").
 //   Connects as the database owner (MIGRATION_DATABASE_URL), creates the

@@ -15,7 +15,7 @@
 //     JWKS_ALLOW_HTTP_HOSTS opt-in accepted only for the listed host),
 //     npm run test:integration, Semgrep 1.150.0
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: reads and validates runtime configuration from environment
 //   variables. Throws ConfigError (naming the variable, never its value) so the

@@ -9,7 +9,7 @@
 // Verification:
 //   - tests/security-unit.test.ts (round trip, fresh nonce, tamper, wrong AAD,
 //     key loading); tests/security.test.ts (ciphertext at rest in PostgreSQL)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: AES-256-GCM application-level field encryption for review
 //   comments and per-criterion feedback. Uses Node's OpenSSL-backed

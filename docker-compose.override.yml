@@ -6,7 +6,7 @@
 # AI Contribution: 100% AI generated / 0% human refactored
 # Human Modifications: none
 # Verification: npm run test:integration against `docker compose up --build`
-#   (this file is merged automatically); human review pending
+#   (this file is merged automatically); human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 # Confidence: High
 # Publishes PostgreSQL on the LOOPBACK interface only, so the integration tests in
 # secure-codebase/tests can reach it. Compose merges this file automatically for

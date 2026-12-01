@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - tests/security.test.ts (audit rows written; runtime role cannot UPDATE)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: append one audit_log row. Always called with the transaction
 //   client of the write it records, so the audit row commits or rolls back

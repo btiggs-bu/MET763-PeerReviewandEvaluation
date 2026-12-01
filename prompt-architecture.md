@@ -11,7 +11,7 @@
 
 ## AI DELIVERABLE METADATA BLOCK
 
-**Conceptual AI Contribution to this document:** ~70% (update after your final edits)
+**Conceptual AI Contribution to this document:** ~70%
 **Summary of design-aid prompts:** Claude drafted the layered prompt from my PA2 `sast-triage-report.md`, `security-analysis.md`, the PA3 description, `PA3_domain_security_definitions.md` and the mock token issuer README. I made the design decisions (the 3 STRIDE threats, generation order, 403/404 policy, Trivy scope, peer threats), triaged the peer Semgrep result, and reviewed the final prompt.
 **Chat share link(s) or appendix path in ./.ai_logs/:** design session: https://claude.ai/code/session_01Mj79JHhfec4iD2vf2QU8jp · own measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JFVKCBszyRdBxvHcEy1Lq3eN4RkxcFsYsuK2FgSR · verbatim prompt: `.ai_logs/pa3-measured-iteration-1-prompt.md` · peer measured run, iteration 1: https://claude.ai/code/cshk_01Mj79JF3TBYBTY8ZkynWyHhR34fwtgzRSsCrsRGcymmKv
 
@@ -399,6 +399,6 @@ Prompt (verbatim): [`.ai_logs/pa3-hardening-prompt.md`](.ai_logs/pa3-hardening-p
 | AI: `e25fe48` | `JWKS_ALLOW_HTTP_HOSTS` opt-in (empty by default, unit-tested). `docker-compose.e2e.yml` runs the course mock issuer v1.0.0. `scripts/e2e-auth.sh`: 50/50 checks ([`docs/e2e-auth-results.md`](docs/e2e-auth-results.md)) | The measured run tested JWT handling only with throwaway in-process keys. This checks the shipped image against the course issuer's negative token set, with real user ids, and shows 401/403/404 end to end |
 | AI: `b2743cf` | `scripts/encryption-proof.sh` + [`docs/encryption-proof.md`](docs/encryption-proof.md): API-created review is stored as `v1:` ciphertext (psql), and plaintext is returned only to authorized callers | V-12 evidence on the running container, not only in the integration test |
 | AI: `3f4dcc2` | `secure-codebase/README.md`: JWT/authorization table line ranges match the final code, 404/403 policy linked to the e2e results, client-visible changes listed | Line references had drifted. The README must describe the code that is actually tagged |
-| AI: (the commit that adds this table, and the later commit that adds the report) | Section 5 filled. `.ai_logs/pa3-hardening-report.md` records the final Compose build, tests, Semgrep, Trivy, secrets check and CI result | Required record of the post-measured changes. These are documentation-only commits |
+| AI: `22f4db0`, `0aa7532` | Section 5 filled. `.ai_logs/pa3-hardening-report.md` records the final Compose build, tests, Semgrep, Trivy, secrets check and CI result | Required record of the post-measured changes. These are documentation-only commits |
 
 The three `HUMAN:` commits after the tag (`1500d9a`, `8500ff9`, `dbac0d2`) are measured-run records (run logs, scan output, peer runtime checks) for Section 4. They change no code and are not listed above.

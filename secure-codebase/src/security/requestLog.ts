@@ -7,7 +7,7 @@
 // Human Modifications: none
 // Verification:
 //   - tests/security.test.ts ("T-06 request log line has no body, comment or token")
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: one structured JSON log line per request: time, request id,
 //   method, path WITHOUT query string, status, duration and caller sub. Never

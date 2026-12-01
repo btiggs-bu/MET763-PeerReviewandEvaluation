@@ -8,7 +8,7 @@
 // Verification:
 //   - tests/security-unit.test.ts and tests/security.test.ts (student and
 //     non-teaching faculty -> 403 on rubric create/update/delete)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: authorization policy for rubric management. Only admin or a
 //   faculty_instructor who teaches the target course/lab (for a project scope:

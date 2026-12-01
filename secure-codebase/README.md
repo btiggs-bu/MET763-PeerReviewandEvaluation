@@ -10,7 +10,7 @@
 | AI contribution | **100% AI generated / 0% human refactored** (code, tests and this README) |
 | Human modifications | None |
 | Verification | Measured run: `npm run test:unit` (23/23), `npm run test:integration` (50/50), `docker compose up --build`, Semgrep 1.150.0 (0 findings), see [`/.ai_logs/pa3-measured-iteration-1-report.md`](../.ai_logs/pa3-measured-iteration-1-report.md). After hardening: unit 24/24, integration 52/52, [`/scripts/e2e-auth.sh`](../scripts/e2e-auth.sh) 50/50 ([`/docs/e2e-auth-results.md`](../docs/e2e-auth-results.md)), [`/docs/encryption-proof.md`](../docs/encryption-proof.md), Trivy image 34 → 0 ([`/docs/trivy-base-image.md`](../docs/trivy-base-image.md)); see [`/.ai_logs/pa3-hardening-report.md`](../.ai_logs/pa3-hardening-report.md) |
-| Human verification trail | PA2 version signed off by the student (Saniya Bhambhvani), 2026-11-17. **PA3 changes: pending student review** |
+| Human verification trail | PA2 version signed off by the student (Saniya Bhambhvani), 2026-11-17. **PA3 changes: reviewed by the student (Saniya Bhambhvani), 2026-12-01** |
 | Confidence | Medium |
 | PA2 session log | [`/.ai_logs/pa2-session-log.md`](../.ai_logs/pa2-session-log.md) |
 

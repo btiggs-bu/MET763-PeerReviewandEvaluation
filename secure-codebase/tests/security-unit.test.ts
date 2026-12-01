@@ -9,7 +9,7 @@
 // Verification:
 //   - npm run test:unit (no database, no network: the JWKS is an in-memory
 //     local key set built from throwaway keys generated at test start)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: unit tests for the security building blocks: JWT verifier,
 //   field cipher and key loading, config fail-fast, validation schemas,

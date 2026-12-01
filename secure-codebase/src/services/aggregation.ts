@@ -20,7 +20,7 @@
 //   - PA3: tests/security-unit.test.ts (csvCell) and tests/security.test.ts
 //     (V-10 report paging + negative tests)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: grade aggregation (functional requirement 3) and the
 //   consolidated course/lab report (functional requirement 4).

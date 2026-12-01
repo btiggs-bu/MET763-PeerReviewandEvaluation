@@ -9,7 +9,7 @@
 # Human Modifications: none
 # Verification: CI compose up + API integration tests; PA3: docker compose up --build
 #   (migrate exits 0, app healthy); human review: PA2 version signed off by the
-#   student (Saniya Bhambhvani), 2026-11-17; PA3 changes pending student review
+#   student (Saniya Bhambhvani), 2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 # Confidence: High
 # Runs secure-codebase (built by the root Dockerfile) with its own single-tenant
 # PostgreSQL database.

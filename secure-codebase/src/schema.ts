@@ -13,7 +13,7 @@
 //   - tests/security.test.ts (runtime role cannot UPDATE/DELETE audit_log or
 //     run DDL; comment stored as ciphertext)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: database schema, mock-data seeding and runtime-role grants.
 //   Run ONLY by the one-shot migration (src/migrate.ts) as the database owner;

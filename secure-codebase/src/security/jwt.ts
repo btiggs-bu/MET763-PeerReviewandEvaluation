@@ -10,7 +10,7 @@
 //   - tests/security-unit.test.ts (verifier with a local JWKS) and
 //     tests/security.test.ts (expired, wrong iss/aud, foreign key, alg none,
 //     HS256 key confusion, missing kid)
-//   - Human review: pending student review
+//   - Human review: PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: Bearer JWT verification. Signature checked by jose against the
 //   configured JWKS only; algorithm allowlist RS256/ES256; keys selected by kid

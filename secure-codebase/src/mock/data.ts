@@ -12,7 +12,7 @@
 //   - CI: build + unit + API integration tests in .github/workflows/devsecops.yml
 //   - PA3: tests/security-unit.test.ts (authorization policy) and integration tests
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
-//     2026-11-17; PA3 changes pending student review
+//     2026-11-17; PA3 changes reviewed by the student (Saniya Bhambhvani), 2026-12-01
 // Confidence: Medium
 // File purpose: local static mock data for data owned by other Project Portal
 //   services (users, courses, labs, projects). Seeded into reference tables at
