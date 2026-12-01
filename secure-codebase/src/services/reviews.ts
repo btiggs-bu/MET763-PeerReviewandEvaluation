@@ -8,12 +8,16 @@
 //   authz/reviewPolicy.ts (V-02), one review per reviewer/no self-review
 //   (V-06), score validation (V-05), governing rubric locked inside the write
 //   transaction (V-07), comment/feedback encryption (V-12), audit (T-06),
-//   peer anonymity and day-rounded peer timestamps (T-22), pagination (V-10).
+//   peer anonymity and day-rounded peer timestamps (T-22), pagination (V-10);
+//   PA3 post-measured hardening task 2 (T-22): lists for non-admin callers are
+//   ordered by day-rounded created_at, then by the random review id, so
+//   creation order within a day is never revealed (also for ?sort=created_at).
 //   Full verbatim prompts in /.ai_logs/
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
-//   - tests/api.test.ts and tests/security.test.ts
+//   - tests/api.test.ts and tests/security.test.ts (T-22 order test permutes
+//     intra-day timestamps and shows non-admin output is unchanged)
 //   - Human review: PA2 version signed off by the student (Saniya Bhambhvani),
 //     2026-11-17; PA3 changes pending student review
 // Confidence: Medium
@@ -30,6 +34,7 @@ import {
   authorizeReviewCreate,
   canReadReview,
   canSeeReviewerIdentity,
+  isAdmin,
   reviewListScope,
   type ReviewerRole,
 } from "../authz/reviewPolicy";
@@ -183,6 +188,10 @@ export async function getReview(db: Db, principal: Principal, projectId: string,
 export async function createReview(pool: Pool, principal: Principal, projectId: string, input: ReviewCreateBody): Promise<Review> {
   await assertProjectExists(pool, projectId);
   const reviewerRole = authorizeReviewCreate(principal, projectId);
+  // T-22: review ids are RFC 4122 version-4 UUIDs (122 random bits from the
+  // CSPRNG, node:crypto randomUUID). The column has no default and no
+  // sequence, so an id carries no time or creation-order information and is
+  // safe as the tie-breaker of the non-admin ordering below.
   const id = randomUUID();
   try {
     await withTransaction(pool, async (client) => {
@@ -226,6 +235,20 @@ const SORT_COLUMNS: Record<string, string> = {
   grade_points: "r.grade_points",
 };
 
+/**
+ * T-22: for non-admin callers "created_at" sorts by the UTC day only; the
+ * review id (random UUID) breaks ties, so the order inside a day is unrelated
+ * to the order in which reviews were submitted. Admin keeps exact ordering.
+ */
+const DAY_ROUNDED_CREATED_AT = "date_trunc('day', r.created_at AT TIME ZONE 'UTC')";
+
+export function reviewOrderBy(principal: Principal, sort: string | undefined, order: string | undefined): string {
+  const direction = order === "desc" ? "DESC" : "ASC";
+  const key = sort ?? "created_at";
+  const column = key === "created_at" && !isAdmin(principal) ? DAY_ROUNDED_CREATED_AT : (SORT_COLUMNS[key] ?? DAY_ROUNDED_CREATED_AT);
+  return `${column} ${direction}, r.id ASC`;
+}
+
 /** Returns only the reviews this caller may read (reviewListScope). */
 export async function listReviews(db: Db, principal: Principal, projectId: string, filter: ReviewFilter): Promise<Review[]> {
   await assertProjectExists(db, projectId);
@@ -244,12 +267,12 @@ export async function listReviews(db: Db, principal: Principal, projectId: strin
     values.push(filter.reviewer_role);
     where.push(`r.reviewer_role = $${values.length}`);
   }
-  const sortColumn = SORT_COLUMNS[filter.sort ?? "created_at"] ?? "r.created_at";
-  const direction = filter.order === "desc" ? "DESC" : "ASC";
+  // Only fixed SQL fragments from reviewOrderBy (allowlisted sort keys) are interpolated.
+  const orderBy = reviewOrderBy(principal, filter.sort, filter.order);
   values.push(filter.limit ?? 50, filter.offset ?? 0);
   const result = await query<ReviewRow>(
     db,
-    `${REVIEW_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${sortColumn} ${direction}, r.id
+    `${REVIEW_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${orderBy}
      LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );

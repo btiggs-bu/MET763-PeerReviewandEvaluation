@@ -10,7 +10,9 @@
 //   authorization check plus in-memory keyword search (B4), CSV formula
 //   injection escaping (V-08); PA3 post-measured hardening task 1 (V-10,
 //   CWE-770): /reports paged over projects (limit/offset, paging metadata,
-//   comments only for the page's projects, CSV bounded the same way)
+//   comments only for the page's projects, CSV bounded the same way); task 2
+//   (T-22): report comments for non-admin callers ordered by day-rounded
+//   created_at, then review id (random UUID), never by exact creation time
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
@@ -25,7 +27,7 @@
 // =============================================================================
 
 import { authorizeReport } from "../authz/reportPolicy";
-import { assertCanReadProjectSummary } from "../authz/reviewPolicy";
+import { assertCanReadProjectSummary, isAdmin } from "../authz/reviewPolicy";
 import { type Db, query } from "../db";
 import { notFound } from "../errors";
 import { commentAad, fieldCipher } from "../security/crypto";
@@ -359,6 +361,13 @@ export async function buildReport(db: Db, principal: Principal, filter: ReportFi
           })
           .filter((c) => needle === undefined || (c.comment ?? "").toLowerCase().includes(needle))
       : [];
+  // T-22: loadReviews returns rows in exact creation order; non-admin callers
+  // get them by UTC day (created_at is day-rounded for every row here), then
+  // by the random review id, so peer submission order is not recoverable.
+  if (!isAdmin(principal)) {
+    const day = (c: ReportComment) => c.created_at.slice(0, 10);
+    comments.sort((a, b) => (day(a) === day(b) ? (a.review_id < b.review_id ? -1 : a.review_id > b.review_id ? 1 : 0) : day(a) < day(b) ? -1 : 1));
+  }
 
   return {
     scope: { course_id: filter.course_id ?? null, lab_id: filter.lab_id ?? null, project_id: filter.project_id ?? null },

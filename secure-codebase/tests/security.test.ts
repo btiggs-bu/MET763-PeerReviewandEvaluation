@@ -5,7 +5,8 @@
 //   A-E + SERVICE CONTEXT)", Layers C1/D2/D3, findings V-01..V-12, threats
 //   T-06, T-12, T-22 (verbatim in /.ai_logs/); PA3 post-measured hardening
 //   (verbatim in /.ai_logs/pa3-hardening-prompt.md): task 1 /reports paging
-//   negative tests (V-10)
+//   negative tests (V-10); task 2 non-admin callers cannot recover peer review
+//   creation order (T-22)
 // AI Contribution: 100% AI generated / 0% human refactored
 // Human Modifications: none
 // Verification:
@@ -310,6 +311,63 @@ test("T-22 summary omits the peer block until 3 peer reviews exist; only members
   const three = await h.call("GET", `/projects/${P.P2}/summary`, U.CHLOE);
   assert.equal(three.body.peer_reviews.review_count, 3);
   assert.notEqual(three.body.composite_score, null);
+});
+
+test("T-22 non-admin callers cannot recover the creation order of peer reviews (list, ?sort=created_at, report comments)", async () => {
+  const crit = s.otherRubric!.criteria[0].id;
+  const peers = [U.AVA, U.BEN, U.CHLOE, U.DIEGO, U.EMMA]; // submitted in exactly this order
+  const ids: string[] = [];
+  for (const u of peers) {
+    const r = await h.call("POST", `/projects/${P.P5}/reviews`, u, { comment: "same comment", scores: [{ criterion_id: crit, score: 3 }] });
+    assert.equal(r.status, 201, r.text);
+    ids.push(r.body.id);
+  }
+  // Pin a known submission order inside one UTC day: order[i] at 08:00 + i minutes.
+  const pin = async (order: string[]) => {
+    for (const [i, id] of order.entries()) {
+      const t = new Date(Date.UTC(2026, 10, 20, 8, i));
+      await h.adminPool.query("UPDATE reviews SET created_at = $2, updated_at = $2 WHERE id = $1", [id, t]);
+    }
+  };
+  const list = (q: string, who: string) => h.call("GET", `/projects/${P.P5}/reviews${q}`, who);
+  const nonAdminViews = async () => {
+    const out: Record<string, string[]> = {};
+    for (const [name, q] of [["default", ""], ["asc", "?sort=created_at&order=asc"], ["desc", "?sort=created_at&order=desc"]]) {
+      const r = await list(q, U.LEE); // faculty of CS501: sees every review of P5
+      assert.equal(r.status, 200);
+      for (const rev of r.body.data) {
+        assert.equal(rev.reviewer_id, null);
+        assert.equal(rev.reviewer_display, "Anonymous Peer");
+        assert.equal(rev.created_at, "2026-11-20T00:00:00.000Z");
+      }
+      out[name] = r.body.data.map((x: Json) => x.id);
+    }
+    const rep = await h.call("GET", `/reports?project_id=${P.P5}&include_comments=true&format=json`, U.LEE);
+    assert.equal(rep.status, 200);
+    out.report = rep.body.comments.map((c: Json) => c.review_id);
+    for (const r of [rep, await h.call("GET", `/projects/${P.P5}/summary`, U.FARAH)]) {
+      for (const u of peers) assert.ok(!r.text.includes(u), "peer reviewer identity leaked");
+    }
+    return out;
+  };
+
+  await pin(ids); // A: submitted ids[0], ids[1], ...
+  const a = await nonAdminViews();
+  const adminA = (await list("?sort=created_at", U.ADMIN)).body.data.map((x: Json) => x.id);
+  await pin([...ids].reverse()); // B: the opposite submission order
+  const b = await nonAdminViews();
+  const adminB = (await list("?sort=created_at", U.ADMIN)).body.data.map((x: Json) => x.id);
+
+  // Sanity: the stored data does encode the order (admin sees it change).
+  assert.deepEqual(adminA, ids);
+  assert.deepEqual(adminB, [...ids].reverse());
+  // Non-admin output is identical under both orders, and is just the id order.
+  const byId = [...ids].sort();
+  assert.deepEqual(a, b);
+  for (const view of Object.values(a)) assert.deepEqual(view, byId);
+  // The peer block is shown now that there are >= 3 peer reviews (rule kept).
+  const sum = await h.call("GET", `/projects/${P.P5}/summary`, U.FARAH);
+  assert.equal(sum.body.peer_reviews.review_count, peers.length);
 });
 
 // ============================ B5 validation (V-05, V-09, V-10) ============================
