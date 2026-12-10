@@ -1,0 +1,31 @@
+{
+  "_aiHeader": "Tool: GitHub Copilot | AI Contribution: 100% | Verification: tests/auth.test.ts, tests/api.test.ts",
+  "name": "peer-review-evaluation-gateway",
+  "version": "0.2.0",
+  "description": "Project Portal Domain 3: Peer Review & Evaluation Gateway (CS763 PA2 functional baseline)",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:test": "tsc -p tsconfig.test.json",
+    "start": "node dist/server.js",
+    "start:mock-provider": "node dist/mock/token-provider.js",
+    "test:unit": "npm run build:test && node --test dist-test/tests/scoring.test.js dist-test/tests/auth.test.js dist-test/tests/encryption.test.js",
+    "test:integration": "npm run build:test && node --test --test-concurrency=1 dist-test/tests/api.test.js",
+    "test": "npm run test:unit"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.4",
+    "typescript": "^5.9.2"
+  }
+}

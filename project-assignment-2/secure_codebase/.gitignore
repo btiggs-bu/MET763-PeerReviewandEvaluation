@@ -1,0 +1,8 @@
+# Tool: GitHub Copilot
+# AI Contribution: 100%
+# Verification: tests/encryption.test.ts, tests/api.test.ts
+
+.env
+node_modules/
+dist/
+dist-test/

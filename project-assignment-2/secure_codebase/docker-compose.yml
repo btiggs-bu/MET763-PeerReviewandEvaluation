@@ -1,0 +1,105 @@
+# Tool: GitHub Copilot
+# AI Contribution: 100%
+# Verification: tests/api.test.ts
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: secure-peer-review-service:local
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://${POSTGRES_USER:-prg_app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-peer_review}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?set FIELD_ENCRYPTION_KEY in .env}
+      JWKS_URL: http://mock-token-provider:4000/.well-known/jwks.json
+      JWT_ISSUER: peer-review-mock
+      JWT_AUDIENCE: peer-review-api
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-token-provider:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - secure-prg-net
+
+  mock-token-provider:
+    image: secure-peer-review-service:local
+    command: ["node", "dist/mock/token-provider.js"]
+    environment:
+      TOKEN_PROVIDER_PORT: "4000"
+      JWT_ISSUER: peer-review-mock
+      JWT_AUDIENCE: peer-review-api
+    expose:
+      - "4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - secure-prg-net
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-peer_review}
+      POSTGRES_USER: ${POSTGRES_USER:-prg_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - secure-prg-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - secure-prg-net
+
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: testing
+    image: secure-peer-review-tests:local
+    profiles: ["test"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-prg_app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-peer_review}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?set FIELD_ENCRYPTION_KEY in .env}
+      BASE_URL: http://app:3000
+      TOKEN_PROVIDER_URL: http://mock-token-provider:4000
+      JWKS_URL: http://mock-token-provider:4000/.well-known/jwks.json
+      JWT_ISSUER: peer-review-mock
+      JWT_AUDIENCE: peer-review-api
+    depends_on:
+      app:
+        condition: service_healthy
+      mock-token-provider:
+        condition: service_healthy
+    networks:
+      - secure-prg-net
+
+networks:
+  secure-prg-net:
+    driver: bridge
+
+volumes:
+  secure-prg-db-data:
